@@ -6,6 +6,7 @@
   "description": "Remotion render service for STEMotion: queues render jobs and produces 1080p MP4 clips",
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "render": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "build": "tsc --noEmit"
   },
