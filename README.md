@@ -1,0 +1,127 @@
+# STEMotion Render Service
+
+Dịch vụ kết xuất video Remotion cho STEMotion. Nhận job từ Core API (Spring Boot),
+render ra MP4 và đẩy tiến độ ngược về API.
+
+Remotion cần Node.js + headless Chromium nên không chạy được trong JVM — đó là lý do
+service này tách riêng, đúng như đề xuất trong tài liệu capstone.
+
+## Vị trí trong hệ thống
+
+```
+React FE :3000  ──→  Spring Boot :8080  ──→  Gemini API (Google AI Studio)
+  Remotion Player          │
+  (xem trước)              └──→  Render Service :4000  →  Queue → Worker
+                                   @remotion/renderer      (Chromium headless)
+                                         │
+                                         └── POST /api/v1/render/callback (tiến độ)
+```
+
+## Dùng chung composition với FE
+
+Service này **không copy** code Remotion. Nó bundle thẳng file
+`STEMotion_FE/src/remotion/index.ts`, tức là cùng bộ composition mà Player đang
+preview. Nhờ vậy video xuất ra luôn khớp với bản xem trước.
+
+Alias `@/...` trong source FE được resolve lại trong `src/bundler.ts` (giống alias
+trong `vite.config.ts`).
+
+## Chạy
+
+```bash
+npm install
+cp .env.example .env
+npm run dev
+```
+
+Kiểm tra: `curl http://localhost:4000/health`
+
+## Cấu hình (.env)
+
+| Biến | Mặc định | Ghi chú |
+|---|---|---|
+| `PORT` | `4000` | |
+| `RENDER_SERVICE_KEY` | *(rỗng)* | Phải trùng `RENDER_SERVICE_KEY` trong `STEMotion_BE/.env`. Rỗng = tắt auth, chỉ dùng khi dev |
+| `API_CALLBACK_URL` | `http://localhost:8080/api/v1/render/callback` | Nơi đẩy tiến độ về |
+| `PUBLIC_BASE_URL` | `http://localhost:4000/videos` | Base URL của file MP4 trả về API |
+| `USE_REDIS` | `false` | `true` để dùng BullMQ + Redis |
+| `RENDER_CONCURRENCY` | `1` | Mỗi job chiếm một Chromium, tăng cẩn thận |
+
+### Về queue
+
+Đề tài yêu cầu **BullMQ + Redis** để scale worker theo chiều ngang. Service hỗ trợ
+đầy đủ, bật bằng `USE_REDIS=true`.
+
+Khi chưa có Redis, service tự chạy **queue in-process** (job xếp hàng tuần tự trong
+một tiến trình) để demo được end-to-end mà không cần dựng thêm hạ tầng. Lên
+production thì bắt buộc bật Redis.
+
+Chạy Redis nhanh bằng Docker:
+
+```bash
+docker run -d --name stemotion-redis -p 6379:6379 redis:7-alpine
+```
+
+## API
+
+### `POST /render`
+
+Header `X-Api-Key` nếu có cấu hình key.
+
+```json
+{
+  "jobId": "uuid-tu-Spring",
+  "composition": "FullSTEMVideo",
+  "inputProps": { "script": { "...": "STEMScript" } },
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "ttsVoice": "banmai",
+  "callbackUrl": "http://localhost:8080/api/v1/render/callback"
+}
+```
+
+Trả `202`:
+
+```json
+{ "jobId": "...", "status": "QUEUED", "estimatedSeconds": 46 }
+```
+
+### `DELETE /render/:jobId`
+
+Huỷ job còn trong hàng đợi. `204` nếu huỷ được, `404` nếu không tìm thấy.
+
+### `GET /health`
+
+### `GET /videos/:file.mp4`
+
+Phục vụ file đã render xong.
+
+## Callback đẩy về API
+
+Trong lúc render, service POST về `callbackUrl`:
+
+```json
+{
+  "jobId": "...",
+  "status": "PROCESSING",
+  "progress": 65,
+  "stage": "Đang kết xuất khung hình...",
+  "videoUrl": null
+}
+```
+
+Khi xong: `status: "COMPLETED"`, `progress: 100`, kèm `videoUrl`.
+Khi lỗi: `status: "FAILED"` kèm `errorMessage`.
+
+Callback lỗi **không** làm hỏng job đang render — chỉ ghi log, vì video vẫn đang
+được tạo và API có thể poll lại trạng thái.
+
+## Lưu ý vận hành
+
+- **Lần render đầu chậm** (~60-90s) vì webpack phải bundle. Các lần sau dùng lại
+  bundle đã cache, nhanh hơn nhiều. Restart service sẽ xoá cache.
+- **TTS chưa tích hợp.** Trường `ttsVoice` đã nhận nhưng chưa sinh giọng đọc —
+  cần nối FPT.AI hoặc Google Cloud TTS, rồi ghép audio vào composition.
+- File MP4 hiện lưu ở đĩa local (`output/`). Lên production nên đẩy sang
+  MinIO/S3 như tài liệu capstone đề xuất.

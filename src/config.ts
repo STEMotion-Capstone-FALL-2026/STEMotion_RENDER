@@ -1,0 +1,92 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(here, '../..');
+
+const num = (value: string | undefined, fallback: number) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+export const config = {
+  port: num(process.env.PORT, 4000),
+
+  /** Shared secret the API sends as X-Api-Key. Empty disables the check. */
+  apiKey: process.env.RENDER_SERVICE_KEY ?? '',
+
+  /**
+   * The front end owns the Remotion compositions; this service bundles that
+   * same entry so a rendered clip matches what the Player previewed.
+   */
+  remotionEntry:
+    process.env.REMOTION_ENTRY ??
+    path.join(repoRoot, 'STEMotion_FE', 'src', 'remotion', 'index.ts'),
+
+  /** Resolves the "@/..." alias used inside the front-end sources. */
+  remotionSrcRoot:
+    process.env.REMOTION_SRC_ROOT ?? path.join(repoRoot, 'STEMotion_FE', 'src'),
+
+  /** Where finished MP4 files land, served back over /videos. */
+  outputDir: process.env.OUTPUT_DIR ?? path.join(repoRoot, 'STEMotion_RENDER', 'output'),
+
+  /** Public base URL for finished files, handed back to the API. */
+  publicBaseUrl: process.env.PUBLIC_BASE_URL ?? `http://localhost:${num(process.env.PORT, 4000)}/videos`,
+
+  /** Where the composition fetches narration from during a render. */
+  audioBaseUrl: process.env.AUDIO_BASE_URL ?? `http://localhost:${num(process.env.PORT, 4000)}/audio`,
+
+  redis: {
+    /**
+     * BullMQ is the production queue per the project proposal. Without a Redis
+     * instance the service falls back to an in-process queue so the pipeline
+     * can still be demonstrated end to end on one machine.
+     */
+    enabled: (process.env.USE_REDIS ?? 'false').toLowerCase() === 'true',
+    host: process.env.REDIS_HOST ?? '127.0.0.1',
+    port: num(process.env.REDIS_PORT, 6379),
+  },
+
+  /** How many clips may render at once. Each one drives a headless Chromium. */
+  concurrency: num(process.env.RENDER_CONCURRENCY, 1),
+
+  /**
+   * MinIO / S3 object storage. Disabled means finished clips stay on local
+   * disk and are served from /videos.
+   */
+  storage: {
+    enabled: (process.env.USE_MINIO ?? 'false').toLowerCase() === 'true',
+    endPoint: process.env.MINIO_ENDPOINT ?? '127.0.0.1',
+    port: num(process.env.MINIO_PORT, 9000),
+    useSSL: (process.env.MINIO_USE_SSL ?? 'false').toLowerCase() === 'true',
+    accessKey: process.env.MINIO_ACCESS_KEY ?? 'stemotion',
+    secretKey: process.env.MINIO_SECRET_KEY ?? 'stemotion123',
+    bucket: process.env.MINIO_BUCKET ?? 'stemotion-clips',
+    region: process.env.MINIO_REGION ?? 'us-east-1',
+    /** Presigned links last a week by default. */
+    urlExpirySeconds: num(process.env.MINIO_URL_EXPIRY, 7 * 24 * 60 * 60),
+    deleteLocalAfterUpload:
+      (process.env.MINIO_DELETE_LOCAL ?? 'false').toLowerCase() === 'true',
+  },
+
+  /**
+   * Vietnamese narration. Without a key the clip renders silently rather than
+   * failing, so a missing credential never blocks production.
+   */
+  tts: {
+    enabled: (process.env.USE_TTS ?? 'false').toLowerCase() === 'true',
+    /** 'fpt' (FPT.AI, Vietnamese voices) or 'google' (Cloud TTS). */
+    provider: (process.env.TTS_PROVIDER ?? 'fpt') as 'fpt' | 'google',
+    apiKey: process.env.TTS_API_KEY ?? '',
+    /** FPT voice id (banmai, lannhi, leminh...) or a Google voice name. */
+    voice: process.env.TTS_VOICE ?? 'banmai',
+    speed: Number(process.env.TTS_SPEED ?? '0') || 0,
+  },
+
+  /** Fallback when the API does not send its own callback URL. */
+  defaultCallbackUrl:
+    process.env.API_CALLBACK_URL ?? 'http://localhost:8080/api/v1/render/callback',
+};

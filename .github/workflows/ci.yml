@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render-service:
+    name: Render service (Node 20)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      # Remotion needs headless Chromium; installing it here catches a broken
+      # renderer dependency before it reaches a worker in production.
+      - name: Install Chromium for Remotion
+        run: npx remotion browser ensure
+
+      - name: Smoke test the server boots
+        run: |
+          npx tsx src/server.ts &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:4000/health > /dev/null; then
+              echo "Render service healthy"
+              kill $SERVER_PID
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Render service failed to start"
+          kill $SERVER_PID || true
+          exit 1

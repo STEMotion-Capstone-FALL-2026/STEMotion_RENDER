@@ -1,0 +1,28 @@
+{
+  "name": "stemotion-render",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Remotion render service for STEMotion: queues render jobs and produces 1080p MP4 clips",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "build": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/bundler": "^4.0.218",
+    "@remotion/renderer": "^4.0.218",
+    "bullmq": "^5.21.2",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.1",
+    "ioredis": "^5.4.1",
+    "minio": "^8.0.7",
+    "remotion": "^4.0.218"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.17.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
+  }
+}
