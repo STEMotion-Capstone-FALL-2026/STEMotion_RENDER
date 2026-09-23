@@ -7,17 +7,23 @@ import { config } from './config.js';
 import { storeVideo } from './storage.js';
 import { synthesizeNarration } from './tts.js';
 import type { RenderRequest } from './types.js';
+import { jobStatuses } from './server.js';
 
 /**
- * Renders one clip to MP4 and reports progress back to the API.
- *
- * Bundling and composition selection happen before any frame is drawn, so the
- * first slice of progress is reported as setup rather than leaving the
- * producer staring at 0% while webpack runs.
+ * Renders one clip to MP4, uploads to MinIO/local storage, and reports progress.
  */
 export const runRender = async (request: RenderRequest): Promise<string> => {
   const { jobId, composition, inputProps, width, height, fps, callbackUrl } = request;
   const reportProgress = createProgressReporter(jobId, callbackUrl);
+
+  jobStatuses.set(jobId, {
+    jobId,
+    status: 'PROCESSING',
+    progress: 0,
+    stage: 'Đang chuẩn bị bundle Remotion...',
+    videoUrl: null,
+    errorMessage: null,
+  });
 
   await postCallback(callbackUrl, {
     jobId,
@@ -32,37 +38,55 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
     jobId,
     scenes.map((s: any) => ({ sceneId: s.id, text: s.narration ?? '' }))
   );
+
   if (narration.provider !== 'none') {
+    jobStatuses.set(jobId, {
+      jobId,
+      status: 'PROCESSING',
+      progress: 5,
+      stage: `Đã tạo giọng đọc cho ${narration.segments.length} phân cảnh...`,
+    });
     await postCallback(callbackUrl, {
       jobId,
       status: 'PROCESSING',
-      progress: 3,
+      progress: 5,
       stage: `Đã tạo giọng đọc cho ${narration.segments.length} phân cảnh...`,
     });
   }
 
-  // Hand each scene the URL of its narration so the composition can play it.
+  // Hand each scene its narration audio URL and sync scene duration
   if (narration.segments.length) {
     const bySceneId = new Map(narration.segments.map((seg) => [seg.sceneId, seg]));
     for (const scene of scenes) {
       const seg = bySceneId.get(scene.id);
       if (seg) {
-        scene.narrationAudioUrl = `${config.audioBaseUrl}/${jobId}/${scene.id}.mp3`;
+        scene.narrationAudioUrl = seg.dataUrl || `${config.audioBaseUrl}/${jobId}/${scene.id}.mp3`;
+        const targetSec = Math.max(2.5, seg.durationSec + 0.6);
+        scene.durationInFrames = Math.round(targetSec * (fps || 30));
       }
+    }
+    if (inputProps?.script) {
+      (inputProps.script as any).totalDurationSeconds = Math.round(
+        scenes.reduce((sum: number, s: any) => sum + (s.durationInFrames || 150), 0) / (fps || 30)
+      );
     }
   }
 
   const serveUrl = await getBundle();
 
+  jobStatuses.set(jobId, {
+    jobId,
+    status: 'PROCESSING',
+    progress: 10,
+    stage: 'Đang chuẩn bị khung hình video...',
+  });
   await postCallback(callbackUrl, {
     jobId,
     status: 'PROCESSING',
-    progress: 5,
+    progress: 10,
     stage: 'Đang dựng danh sách phân cảnh...',
   });
 
-  // durationInFrames comes from the scene list, so the composition metadata is
-  // resolved with the same props the render will use.
   const selected = await selectComposition({
     serveUrl,
     id: composition,
@@ -86,11 +110,23 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
     inputProps,
     concurrency: 1,
     onProgress: ({ progress }) => {
-      // Remotion reports 0..1; reserve the first 10% for setup.
-      void reportProgress(10 + progress * 85, 'Đang kết xuất khung hình...');
+      const percent = Math.min(95, Math.round(10 + progress * 85));
+      jobStatuses.set(jobId, {
+        jobId,
+        status: 'RENDERING',
+        progress: percent,
+        stage: `Đang kết xuất khung hình (${percent}%)...`,
+      });
+      void reportProgress(percent, `Đang kết xuất khung hình (${percent}%)...`);
     },
   });
 
+  jobStatuses.set(jobId, {
+    jobId,
+    status: 'PROCESSING',
+    progress: 96,
+    stage: 'Đang lưu trữ video vào kho lưu trữ (MinIO / Local)...',
+  });
   await postCallback(callbackUrl, {
     jobId,
     status: 'PROCESSING',
@@ -99,6 +135,15 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
   });
 
   const stored = await storeVideo(outputLocation, fileName);
+
+  jobStatuses.set(jobId, {
+    jobId,
+    status: 'COMPLETED',
+    progress: 100,
+    stage: 'Hoàn tất kết xuất video MP4!',
+    videoUrl: stored.url,
+    errorMessage: null,
+  });
 
   await postCallback(callbackUrl, {
     jobId,
@@ -116,6 +161,16 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
 export const reportFailure = async (request: RenderRequest, error: unknown): Promise<void> => {
   const message = error instanceof Error ? error.message : String(error);
   console.error(`[render] job ${request.jobId} failed:`, error);
+
+  jobStatuses.set(request.jobId, {
+    jobId: request.jobId,
+    status: 'FAILED',
+    progress: 0,
+    stage: 'Kết xuất thất bại',
+    videoUrl: null,
+    errorMessage: message,
+  });
+
   await postCallback(request.callbackUrl, {
     jobId: request.jobId,
     status: 'FAILED',

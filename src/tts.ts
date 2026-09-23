@@ -1,22 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import * as googleTTS from 'google-tts-api';
+import getMP3Duration from 'get-mp3-duration';
 import { config } from './config.js';
-
-/**
- * Vietnamese narration for a clip.
- *
- * Two providers are supported, matching the proposal: FPT.AI (Vietnamese
- * voices, what the project targets) and Google Cloud TTS as the alternative.
- * With neither configured the render still succeeds and the clip is silent,
- * so a missing key never blocks production.
- */
 
 export interface NarrationTrack {
   /** Local path of the generated audio, or null when TTS is off. */
   audioPath: string | null;
   /** Per-scene audio, aligned to the scene order. */
-  segments: { sceneId: string; audioPath: string; durationSec: number }[];
-  provider: 'fpt' | 'google' | 'none';
+  segments: {
+    sceneId: string;
+    audioPath: string;
+    durationSec: number;
+    dataUrl?: string;
+  }[];
+  provider: 'fpt' | 'google' | 'google-free' | 'none';
 }
 
 export interface NarrationInput {
@@ -30,45 +28,50 @@ const FPT_POLL_DELAY_MS = 1500;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const synthesizeWithFpt = async (text: string, outPath: string): Promise<boolean> => {
+const synthesizeWithFpt = async (text: string, outPath: string): Promise<number | null> => {
   const res = await fetch('https://api.fpt.ai/hmi/tts/v5', {
     method: 'POST',
     headers: {
       'api-key': config.tts.apiKey,
+      'api_key': config.tts.apiKey,
       'speed': String(config.tts.speed),
       'voice': config.tts.voice,
-      'Content-Type': 'text/plain',
+      'Cache-Control': 'no-cache',
     },
     body: text,
   });
 
   if (!res.ok) {
-    console.warn(`[tts] FPT.AI responded ${res.status}`);
-    return false;
+    const errText = await res.text().catch(() => '');
+    console.warn(`[tts] FPT.AI responded ${res.status}: ${errText}`);
+    return null;
   }
 
-  const body = (await res.json()) as { async?: string; error?: number };
-  if (!body.async) {
+  const body = (await res.json()) as { async?: string; message?: string; error?: number };
+  const audioUrl = body.async || (body.message && body.message.startsWith('http') ? body.message : undefined);
+
+  if (!audioUrl) {
     console.warn('[tts] FPT.AI returned no audio url', body);
-    return false;
+    return null;
   }
 
   // The file is produced asynchronously; poll until it is downloadable.
   for (let attempt = 0; attempt < FPT_POLL_ATTEMPTS; attempt++) {
     await sleep(FPT_POLL_DELAY_MS);
-    const audio = await fetch(body.async).catch(() => null);
+    const audio = await fetch(audioUrl).catch(() => null);
     if (audio?.ok) {
       const buffer = Buffer.from(await audio.arrayBuffer());
       fs.writeFileSync(outPath, buffer);
-      return true;
+      const durationMs = getMP3Duration(buffer);
+      return durationMs > 0 ? durationMs / 1000 : text.trim().split(/\s+/).length / 2.2;
     }
   }
 
   console.warn('[tts] FPT.AI audio was not ready in time');
-  return false;
+  return null;
 };
 
-const synthesizeWithGoogle = async (text: string, outPath: string): Promise<boolean> => {
+const synthesizeWithGoogleCloud = async (text: string, outPath: string): Promise<number | null> => {
   const res = await fetch(
     `https://texttospeech.googleapis.com/v1/text:synthesize?key=${config.tts.apiKey}`,
     {
@@ -84,66 +87,113 @@ const synthesizeWithGoogle = async (text: string, outPath: string): Promise<bool
 
   if (!res.ok) {
     console.warn(`[tts] Google TTS responded ${res.status}`);
-    return false;
+    return null;
   }
 
   const body = (await res.json()) as { audioContent?: string };
   if (!body.audioContent) {
     console.warn('[tts] Google TTS returned no audio');
-    return false;
+    return null;
   }
 
-  fs.writeFileSync(outPath, Buffer.from(body.audioContent, 'base64'));
-  return true;
+  const buffer = Buffer.from(body.audioContent, 'base64');
+  fs.writeFileSync(outPath, buffer);
+  const durationMs = getMP3Duration(buffer);
+  return durationMs > 0 ? durationMs / 1000 : text.trim().split(/\s+/).length / 2.2;
+};
+
+/** Free Google TTS (via google-tts-api, no API key required) */
+export const synthesizeWithFreeGoogle = async (text: string, outPath: string): Promise<number | null> => {
+  try {
+    const results = await googleTTS.getAllAudioBase64(text, {
+      lang: 'vi',
+      slow: false,
+      host: 'https://translate.google.com',
+      timeout: 10000,
+    });
+    const buffer = Buffer.concat(results.map(r => Buffer.from(r.base64, 'base64')));
+    fs.writeFileSync(outPath, buffer);
+    const durationMs = getMP3Duration(buffer);
+    return durationMs > 0 ? durationMs / 1000 : text.trim().split(/\s+/).length / 2.5;
+  } catch (error) {
+    console.warn('[tts] Free Google TTS failed:', error);
+    return null;
+  }
+};
+
+/**
+ * Synthesizes a single text snippet, using configured provider (FPT / Google) or fallback
+ */
+export const synthesizeSingleText = async (
+  text: string,
+  outPath: string
+): Promise<{ durationSec: number | null; provider: NarrationTrack['provider'] }> => {
+  let durationSec: number | null = null;
+  let provider: NarrationTrack['provider'] = 'none';
+
+  if (config.tts.enabled && config.tts.apiKey) {
+    if (config.tts.provider === 'google') {
+      durationSec = await synthesizeWithGoogleCloud(text, outPath);
+      if (durationSec !== null) provider = 'google';
+    } else {
+      durationSec = await synthesizeWithFpt(text, outPath);
+      if (durationSec !== null) provider = 'fpt';
+    }
+  }
+
+  // Fallback to Free Google if paid TTS failed or was disabled
+  if (durationSec === null) {
+    durationSec = await synthesizeWithFreeGoogle(text, outPath);
+    if (durationSec !== null) provider = 'google-free';
+  }
+
+  return { durationSec, provider };
 };
 
 /**
  * Generates one audio file per scene.
- *
- * A failure on any single scene is tolerated: the clip is still produced, just
- * without narration for that scene, which beats discarding a whole render.
  */
 export const synthesizeNarration = async (
   jobId: string,
   scenes: NarrationInput[]
 ): Promise<NarrationTrack> => {
-  if (!config.tts.enabled || !config.tts.apiKey) {
-    return { audioPath: null, segments: [], provider: 'none' };
-  }
-
   const dir = path.join(config.outputDir, 'audio', jobId);
   fs.mkdirSync(dir, { recursive: true });
 
   const segments: NarrationTrack['segments'] = [];
+  let providerUsed: NarrationTrack['provider'] = 'none';
 
   for (const scene of scenes) {
     if (!scene.text || !scene.text.trim()) continue;
 
     const outPath = path.join(dir, `${scene.sceneId}.mp3`);
     try {
-      const ok =
-        config.tts.provider === 'google'
-          ? await synthesizeWithGoogle(scene.text, outPath)
-          : await synthesizeWithFpt(scene.text, outPath);
+      const { durationSec, provider } = await synthesizeSingleText(scene.text, outPath);
+      if (provider !== 'none') {
+        providerUsed = provider;
+      }
 
-      if (ok) {
+      if (durationSec !== null) {
+        const audioBuf = fs.readFileSync(outPath);
+        const dataUrl = `data:audio/mp3;base64,${audioBuf.toString('base64')}`;
         segments.push({
           sceneId: scene.sceneId,
           audioPath: outPath,
-          // Rough estimate; the mixer uses the real length from the file.
-          durationSec: scene.text.trim().split(/\s+/).length / 2.2,
+          durationSec,
+          dataUrl,
         });
+        console.log(`[tts] Cảnh ${scene.sceneId}: Lời đọc "${scene.text.slice(0, 30)}..." -> ${durationSec.toFixed(2)}s`);
       }
     } catch (error) {
-      console.warn(`[tts] scene ${scene.sceneId} failed:`, error);
+      console.warn(`[tts] Scene ${scene.sceneId} narration error:`, error);
     }
   }
 
-  console.log(`[tts] generated ${segments.length}/${scenes.length} narration clips`);
+  console.log(`[tts] Đã tạo thành công giọng đọc cho ${segments.length}/${scenes.length} phân cảnh (provider: ${providerUsed})`);
 
   return {
     audioPath: segments.length ? dir : null,
     segments,
-    provider: config.tts.provider,
+    provider: providerUsed,
   };
 };

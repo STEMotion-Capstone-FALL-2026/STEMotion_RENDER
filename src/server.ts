@@ -1,14 +1,31 @@
+import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
+import cors from 'cors';
 import { config } from './config.js';
 import { createQueue, type RenderQueue } from './queue.js';
 import type { RenderRequest } from './types.js';
+import { synthesizeWithFreeGoogle, synthesizeSingleText } from './tts.js';
+import getMP3Duration from 'get-mp3-duration';
 
 const app = express();
-app.use(express.json({ limit: '5mb' }));
+app.use(cors());
+app.use(express.json({ limit: '50mb' }));
 
 let queue: RenderQueue;
+
+export interface JobStatusRecord {
+  jobId: string;
+  status: 'QUEUED' | 'PROCESSING' | 'RENDERING' | 'COMPLETED' | 'FAILED';
+  progress: number;
+  stage: string;
+  videoUrl?: string | null;
+  errorMessage?: string | null;
+}
+
+export const jobStatuses = new Map<string, JobStatusRecord>();
 
 /**
  * Guards the render endpoints with the shared key the Spring API sends.
@@ -32,11 +49,178 @@ app.get('/health', (_req, res) => {
   });
 });
 
-/** Finished clips are served from here; the URL is handed back to the API. */
-app.use('/videos', express.static(config.outputDir));
+/** Tra cứu tiến độ render (polling cho Client / FE) */
+app.get('/render-status/:jobId', (req, res) => {
+  const jobId = req.params.jobId;
+  const statusObj = jobStatuses.get(jobId);
+  if (!statusObj) {
+    return res.status(404).json({ error: 'Job not found' });
+  }
+  return res.json(statusObj);
+});
 
-/** Narration clips, referenced by the composition through inputProps. */
+/** Finished clips are served from here with Range streaming & download support */
+app.get('/videos/:filename', (req, res) => {
+  const filename = path.basename(req.params.filename);
+  const filePath = path.resolve(config.outputDir, filename);
+
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'Video not found' });
+  }
+
+  const stat = fs.statSync(filePath);
+  const totalSize = stat.size;
+  const range = req.headers.range;
+
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', '*');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length, Content-Disposition');
+
+  if (range) {
+    const parts = range.replace(/bytes=/, '').split('-');
+    const start = parseInt(parts[0], 10);
+    const end = parts[1] ? parseInt(parts[1], 10) : totalSize - 1;
+    const chunksize = (end - start) + 1;
+
+    res.writeHead(206, {
+      'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': chunksize,
+      'Content-Type': 'video/mp4',
+    });
+
+    if (req.method === 'HEAD') {
+      return res.end();
+    }
+    return fs.createReadStream(filePath, { start, end }).pipe(res);
+  } else {
+    const isDownload = req.query.download === '1';
+    const customFileName = (req.query.filename as string) || filename;
+
+    res.writeHead(200, {
+      'Content-Length': totalSize,
+      'Content-Type': 'video/mp4',
+      'Accept-Ranges': 'bytes',
+      'Content-Disposition': isDownload
+        ? `attachment; filename="${encodeURIComponent(customFileName)}"`
+        : `inline; filename="${filename}"`,
+    });
+
+    if (req.method === 'HEAD') {
+      return res.end();
+    }
+    return fs.createReadStream(filePath).pipe(res);
+  }
+});
+
+/** Narration clips */
 app.use('/audio', express.static(path.join(config.outputDir, 'audio')));
+
+/** Nghe thử giọng đọc AI TTS: GET /tts-preview?text=... (hỗ trợ cache & range streaming) */
+app.get('/tts-preview', async (req, res) => {
+  const text = ((req.query.text as string) || '').trim();
+  if (!text) {
+    return res.status(400).json({ error: 'Missing text parameter' });
+  }
+
+  try {
+    const cacheDir = path.join(config.outputDir, 'audio', 'cache');
+    fs.mkdirSync(cacheDir, { recursive: true });
+
+    const voiceKey = config.tts.enabled && config.tts.apiKey ? `${config.tts.provider}_${config.tts.voice}` : 'free_google';
+    const hash = crypto.createHash('md5').update(`${voiceKey}_${text}`).digest('hex');
+    const cachedFilePath = path.join(cacheDir, `tts_${hash}.mp3`);
+
+    if (!fs.existsSync(cachedFilePath)) {
+      const { durationSec } = await synthesizeSingleText(text, cachedFilePath);
+      if (durationSec === null) {
+        return res.status(500).json({ error: 'Failed to synthesize TTS' });
+      }
+    }
+
+    const stat = fs.statSync(cachedFilePath);
+    const totalSize = stat.size;
+    const range = req.headers.range;
+
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+
+    if (range) {
+      const parts = range.replace(/bytes=/, '').split('-');
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : totalSize - 1;
+      const chunksize = (end - start) + 1;
+
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+        'Content-Length': chunksize,
+      });
+
+      if (req.method === 'HEAD') {
+        return res.end();
+      }
+      return fs.createReadStream(cachedFilePath, { start, end }).pipe(res);
+    } else {
+      res.writeHead(200, { 'Content-Length': totalSize });
+      if (req.method === 'HEAD') {
+        return res.end();
+      }
+      return fs.createReadStream(cachedFilePath).pipe(res);
+    }
+  } catch (err: any) {
+    console.warn('[server] TTS Preview error:', err?.message);
+    return res.status(500).json({ error: err?.message || 'TTS Error' });
+  }
+});
+
+/** Đồng bộ nhanh thời lượng script theo AI TTS: POST /sync-durations */
+app.post('/sync-durations', async (req, res) => {
+  try {
+    const script = req.body?.script;
+    const fps = req.body?.fps || 30;
+    if (!script || !Array.isArray(script.scenes)) {
+      return res.status(400).json({ error: 'Missing or invalid script.scenes' });
+    }
+
+    const cacheDir = path.join(config.outputDir, 'audio', 'cache');
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const voiceKey = config.tts.enabled && config.tts.apiKey ? `${config.tts.provider}_${config.tts.voice}` : 'free_google';
+
+    for (const sc of script.scenes) {
+      if (sc.narration && sc.narration.trim()) {
+        try {
+          const text = sc.narration.trim();
+          const hash = crypto.createHash('md5').update(`${voiceKey}_${text}`).digest('hex');
+          const cachedFilePath = path.join(cacheDir, `tts_${hash}.mp3`);
+          if (!fs.existsSync(cachedFilePath)) {
+            await synthesizeSingleText(text, cachedFilePath);
+          }
+          if (fs.existsSync(cachedFilePath)) {
+            const buf = fs.readFileSync(cachedFilePath);
+            const durationMs = getMP3Duration(buf);
+            const speechSec = durationMs > 0 ? durationMs / 1000 : text.split(/\s+/).length / 2.5;
+            const targetSec = Math.max(2.5, speechSec + 0.6);
+            sc.durationInFrames = Math.round(targetSec * fps);
+          }
+        } catch {
+          const words = sc.narration.trim().split(/\s+/).length;
+          const estSec = Math.max(2.5, Math.ceil(words / 2.3) + 0.6);
+          sc.durationInFrames = Math.round(estSec * fps);
+        }
+      }
+    }
+
+    const totalFrames = script.scenes.reduce((sum: number, s: any) => sum + (s.durationInFrames || 150), 0);
+    script.totalDurationSeconds = Math.round(totalFrames / fps);
+
+    return res.json({ script, success: true });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Sync Error' });
+  }
+});
 
 app.post('/render', requireApiKey, async (req, res) => {
   const body = req.body as Partial<RenderRequest>;
@@ -56,6 +240,16 @@ app.post('/render', requireApiKey, async (req, res) => {
     callbackUrl: body.callbackUrl,
   };
 
+  // Khởi tạo trạng thái ban đầu cho Client polling
+  jobStatuses.set(request.jobId, {
+    jobId: request.jobId,
+    status: 'QUEUED',
+    progress: 0,
+    stage: 'Đang xếp hàng kết xuất...',
+    videoUrl: null,
+    errorMessage: null,
+  });
+
   try {
     const result = await queue.enqueue(request);
     console.log(`[server] queued job ${result.jobId} (${request.composition})`);
@@ -66,6 +260,13 @@ app.post('/render', requireApiKey, async (req, res) => {
     });
   } catch (error) {
     console.error('[server] could not queue job:', error);
+    jobStatuses.set(request.jobId, {
+      jobId: request.jobId,
+      status: 'FAILED',
+      progress: 0,
+      stage: 'Lỗi xếp hàng render',
+      errorMessage: error instanceof Error ? error.message : 'Could not queue the render job',
+    });
     return res.status(500).json({
       error: error instanceof Error ? error.message : 'Could not queue the render job',
     });
@@ -74,6 +275,7 @@ app.post('/render', requireApiKey, async (req, res) => {
 
 app.delete('/render/:jobId', requireApiKey, async (req, res) => {
   const removed = await queue.cancel(req.params.jobId);
+  jobStatuses.delete(req.params.jobId);
   return res.status(removed ? 204 : 404).send();
 });
 
