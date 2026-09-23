@@ -33,20 +33,24 @@ const synthesizeWithFpt = async (text: string, outPath: string): Promise<number 
     method: 'POST',
     headers: {
       'api-key': config.tts.apiKey,
+      'api_key': config.tts.apiKey,
       'speed': String(config.tts.speed),
       'voice': config.tts.voice,
-      'Content-Type': 'text/plain',
+      'Cache-Control': 'no-cache',
     },
     body: text,
   });
 
   if (!res.ok) {
-    console.warn(`[tts] FPT.AI responded ${res.status}`);
+    const errText = await res.text().catch(() => '');
+    console.warn(`[tts] FPT.AI responded ${res.status}: ${errText}`);
     return null;
   }
 
-  const body = (await res.json()) as { async?: string; error?: number };
-  if (!body.async) {
+  const body = (await res.json()) as { async?: string; message?: string; error?: number };
+  const audioUrl = body.async || (body.message && body.message.startsWith('http') ? body.message : undefined);
+
+  if (!audioUrl) {
     console.warn('[tts] FPT.AI returned no audio url', body);
     return null;
   }
@@ -54,7 +58,7 @@ const synthesizeWithFpt = async (text: string, outPath: string): Promise<number 
   // The file is produced asynchronously; poll until it is downloadable.
   for (let attempt = 0; attempt < FPT_POLL_ATTEMPTS; attempt++) {
     await sleep(FPT_POLL_DELAY_MS);
-    const audio = await fetch(body.async).catch(() => null);
+    const audio = await fetch(audioUrl).catch(() => null);
     if (audio?.ok) {
       const buffer = Buffer.from(await audio.arrayBuffer());
       fs.writeFileSync(outPath, buffer);
@@ -118,6 +122,35 @@ export const synthesizeWithFreeGoogle = async (text: string, outPath: string): P
 };
 
 /**
+ * Synthesizes a single text snippet, using configured provider (FPT / Google) or fallback
+ */
+export const synthesizeSingleText = async (
+  text: string,
+  outPath: string
+): Promise<{ durationSec: number | null; provider: NarrationTrack['provider'] }> => {
+  let durationSec: number | null = null;
+  let provider: NarrationTrack['provider'] = 'none';
+
+  if (config.tts.enabled && config.tts.apiKey) {
+    if (config.tts.provider === 'google') {
+      durationSec = await synthesizeWithGoogleCloud(text, outPath);
+      if (durationSec !== null) provider = 'google';
+    } else {
+      durationSec = await synthesizeWithFpt(text, outPath);
+      if (durationSec !== null) provider = 'fpt';
+    }
+  }
+
+  // Fallback to Free Google if paid TTS failed or was disabled
+  if (durationSec === null) {
+    durationSec = await synthesizeWithFreeGoogle(text, outPath);
+    if (durationSec !== null) provider = 'google-free';
+  }
+
+  return { durationSec, provider };
+};
+
+/**
  * Generates one audio file per scene.
  */
 export const synthesizeNarration = async (
@@ -135,24 +168,9 @@ export const synthesizeNarration = async (
 
     const outPath = path.join(dir, `${scene.sceneId}.mp3`);
     try {
-      let durationSec: number | null = null;
-
-      if (config.tts.enabled && config.tts.apiKey) {
-        if (config.tts.provider === 'google') {
-          durationSec = await synthesizeWithGoogleCloud(scene.text, outPath);
-          providerUsed = 'google';
-        } else {
-          durationSec = await synthesizeWithFpt(scene.text, outPath);
-          providerUsed = 'fpt';
-        }
-      }
-
-      // If no API key configured or paid TTS failed, use automated Free Google TTS
-      if (durationSec === null) {
-        durationSec = await synthesizeWithFreeGoogle(scene.text, outPath);
-        if (durationSec !== null) {
-          providerUsed = 'google-free';
-        }
+      const { durationSec, provider } = await synthesizeSingleText(scene.text, outPath);
+      if (provider !== 'none') {
+        providerUsed = provider;
       }
 
       if (durationSec !== null) {
