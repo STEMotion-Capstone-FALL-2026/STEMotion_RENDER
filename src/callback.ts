@@ -15,7 +15,7 @@ export const postCallback = async (url: string | undefined, payload: RenderCallb
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Api-Key': config.apiKey,
+        'X-Render-Api-Key': config.apiKey,
       },
       body: JSON.stringify(payload),
     });
