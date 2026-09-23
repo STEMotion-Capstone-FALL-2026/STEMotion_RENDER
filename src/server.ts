@@ -7,7 +7,7 @@ import cors from 'cors';
 import { config } from './config.js';
 import { createQueue, type RenderQueue } from './queue.js';
 import type { RenderRequest } from './types.js';
-import { synthesizeWithFreeGoogle } from './tts.js';
+import { synthesizeWithFreeGoogle, synthesizeSingleText } from './tts.js';
 import getMP3Duration from 'get-mp3-duration';
 
 const app = express();
@@ -128,12 +128,13 @@ app.get('/tts-preview', async (req, res) => {
     const cacheDir = path.join(config.outputDir, 'audio', 'cache');
     fs.mkdirSync(cacheDir, { recursive: true });
 
-    const hash = crypto.createHash('md5').update(text).digest('hex');
+    const voiceKey = config.tts.enabled && config.tts.apiKey ? `${config.tts.provider}_${config.tts.voice}` : 'free_google';
+    const hash = crypto.createHash('md5').update(`${voiceKey}_${text}`).digest('hex');
     const cachedFilePath = path.join(cacheDir, `tts_${hash}.mp3`);
 
     if (!fs.existsSync(cachedFilePath)) {
-      const dur = await synthesizeWithFreeGoogle(text, cachedFilePath);
-      if (dur === null) {
+      const { durationSec } = await synthesizeSingleText(text, cachedFilePath);
+      if (durationSec === null) {
         return res.status(500).json({ error: 'Failed to synthesize TTS' });
       }
     }
@@ -186,19 +187,21 @@ app.post('/sync-durations', async (req, res) => {
 
     const cacheDir = path.join(config.outputDir, 'audio', 'cache');
     fs.mkdirSync(cacheDir, { recursive: true });
+    const voiceKey = config.tts.enabled && config.tts.apiKey ? `${config.tts.provider}_${config.tts.voice}` : 'free_google';
 
     for (const sc of script.scenes) {
       if (sc.narration && sc.narration.trim()) {
         try {
-          const hash = crypto.createHash('md5').update(sc.narration.trim()).digest('hex');
+          const text = sc.narration.trim();
+          const hash = crypto.createHash('md5').update(`${voiceKey}_${text}`).digest('hex');
           const cachedFilePath = path.join(cacheDir, `tts_${hash}.mp3`);
           if (!fs.existsSync(cachedFilePath)) {
-            await synthesizeWithFreeGoogle(sc.narration.trim(), cachedFilePath);
+            await synthesizeSingleText(text, cachedFilePath);
           }
           if (fs.existsSync(cachedFilePath)) {
             const buf = fs.readFileSync(cachedFilePath);
             const durationMs = getMP3Duration(buf);
-            const speechSec = durationMs > 0 ? durationMs / 1000 : sc.narration.trim().split(/\s+/).length / 2.5;
+            const speechSec = durationMs > 0 ? durationMs / 1000 : text.split(/\s+/).length / 2.5;
             const targetSec = Math.max(2.5, speechSec + 0.6);
             sc.durationInFrames = Math.round(targetSec * fps);
           }
