@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as googleTTS from 'google-tts-api';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import getMP3Duration from 'get-mp3-duration';
 import { config } from './config.js';
 
@@ -14,7 +15,7 @@ export interface NarrationTrack {
     durationSec: number;
     dataUrl?: string;
   }[];
-  provider: 'fpt' | 'google' | 'google-free' | 'none';
+  provider: 'fpt' | 'google' | 'google-free' | 'edge-neural' | 'none';
 }
 
 export interface NarrationInput {
@@ -102,6 +103,28 @@ const synthesizeWithGoogleCloud = async (text: string, outPath: string): Promise
   return durationMs > 0 ? durationMs / 1000 : text.trim().split(/\s+/).length / 2.2;
 };
 
+/** High Quality Edge Neural TTS (Microsoft Azure Neural Voice - vi-VN-HoaiMyNeural) */
+export const synthesizeWithEdgeTts = async (text: string, outPath: string): Promise<number | null> => {
+  try {
+    const tts = new MsEdgeTTS();
+    await tts.setMetadata('vi-VN-HoaiMyNeural', OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const { audioStream } = tts.toStream(text);
+    const out = fs.createWriteStream(outPath);
+    await new Promise<void>((resolve, reject) => {
+      audioStream.pipe(out);
+      out.on('finish', () => resolve());
+      out.on('error', reject);
+      audioStream.on('error', reject);
+    });
+    const buffer = fs.readFileSync(outPath);
+    const durationMs = getMP3Duration(buffer);
+    return durationMs > 0 ? durationMs / 1000 : text.trim().split(/\s+/).length / 2.3;
+  } catch (error) {
+    console.warn('[tts] Edge Neural TTS failed:', error);
+    return null;
+  }
+};
+
 /** Free Google TTS (via google-tts-api, no API key required) */
 export const synthesizeWithFreeGoogle = async (text: string, outPath: string): Promise<number | null> => {
   try {
@@ -122,7 +145,7 @@ export const synthesizeWithFreeGoogle = async (text: string, outPath: string): P
 };
 
 /**
- * Synthesizes a single text snippet, using configured provider (FPT / Google) or fallback
+ * Synthesizes a single text snippet, using configured provider (FPT / Google) or Edge Neural / Google fallback
  */
 export const synthesizeSingleText = async (
   text: string,
@@ -141,7 +164,13 @@ export const synthesizeSingleText = async (
     }
   }
 
-  // Fallback to Free Google if paid TTS failed or was disabled
+  // High quality fallback: Microsoft Edge Neural TTS (Hoài My - vi-VN)
+  if (durationSec === null) {
+    durationSec = await synthesizeWithEdgeTts(text, outPath);
+    if (durationSec !== null) provider = 'edge-neural';
+  }
+
+  // Last-resort fallback to Free Google if Edge TTS failed
   if (durationSec === null) {
     durationSec = await synthesizeWithFreeGoogle(text, outPath);
     if (durationSec !== null) provider = 'google-free';
