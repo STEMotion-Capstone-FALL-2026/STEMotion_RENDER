@@ -59,6 +59,39 @@ app.get('/render-status/:jobId', (req, res) => {
   return res.json(statusObj);
 });
 
+/** Tra cứu video đã render sẵn cho một script: GET /videos/for-script/:scriptId */
+app.get('/videos/for-script/:scriptId', (req, res) => {
+  const scriptId = req.params.scriptId;
+  if (!scriptId) return res.status(400).json({ error: 'Missing scriptId' });
+
+  try {
+    if (!fs.existsSync(config.outputDir)) {
+      return res.json({ exists: false });
+    }
+    const files = fs.readdirSync(config.outputDir);
+    const prefix = `stem_${scriptId}`;
+    const matching = files
+      .filter((f) => f.startsWith(prefix) && f.endsWith('.mp4'))
+      .map((f) => {
+        const stat = fs.statSync(path.join(config.outputDir, f));
+        return {
+          filename: f,
+          url: `${config.publicBaseUrl}/${f}`,
+          size: stat.size,
+          createdAt: stat.mtimeMs,
+        };
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+
+    if (matching.length > 0) {
+      return res.json({ exists: true, video: matching[0], allVideos: matching });
+    }
+    return res.json({ exists: false });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Error listing videos' });
+  }
+});
+
 /** Finished clips are served from here with Range streaming & download support */
 app.get('/videos/:filename', (req, res) => {
   const filename = path.basename(req.params.filename);
