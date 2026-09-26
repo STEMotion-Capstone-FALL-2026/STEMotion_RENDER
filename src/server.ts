@@ -126,7 +126,12 @@ app.get('/videos/:filename', (req, res) => {
     if (req.method === 'HEAD') {
       return res.end();
     }
-    return fs.createReadStream(filePath, { start, end }).pipe(res);
+    const stream = fs.createReadStream(filePath, { start, end });
+    req.on('close', () => stream.destroy());
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+    });
+    return stream.pipe(res);
   } else {
     const isDownload = req.query.download === '1';
     const customFileName = (req.query.filename as string) || filename;
@@ -143,7 +148,12 @@ app.get('/videos/:filename', (req, res) => {
     if (req.method === 'HEAD') {
       return res.end();
     }
-    return fs.createReadStream(filePath).pipe(res);
+    const stream = fs.createReadStream(filePath);
+    req.on('close', () => stream.destroy());
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+    });
+    return stream.pipe(res);
   }
 });
 
@@ -195,17 +205,29 @@ app.get('/tts-preview', async (req, res) => {
       if (req.method === 'HEAD') {
         return res.end();
       }
-      return fs.createReadStream(cachedFilePath, { start, end }).pipe(res);
+      const stream = fs.createReadStream(cachedFilePath, { start, end });
+      req.on('close', () => stream.destroy());
+      stream.on('error', () => {
+        if (!res.headersSent) res.status(500).end();
+      });
+      return stream.pipe(res);
     } else {
       res.writeHead(200, { 'Content-Length': totalSize });
       if (req.method === 'HEAD') {
         return res.end();
       }
-      return fs.createReadStream(cachedFilePath).pipe(res);
+      const stream = fs.createReadStream(cachedFilePath);
+      req.on('close', () => stream.destroy());
+      stream.on('error', () => {
+        if (!res.headersSent) res.status(500).end();
+      });
+      return stream.pipe(res);
     }
   } catch (err: any) {
     console.warn('[server] TTS Preview error:', err?.message);
-    return res.status(500).json({ error: err?.message || 'TTS Error' });
+    if (!res.headersSent) {
+      return res.status(500).json({ error: err?.message || 'TTS Error' });
+    }
   }
 });
 
@@ -325,6 +347,13 @@ const shutdown = async () => {
   await queue?.close();
   process.exit(0);
 };
+
+process.on('uncaughtException', (err) => {
+  console.error('[server] Uncaught Exception:', err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[server] Unhandled Rejection:', reason);
+});
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
