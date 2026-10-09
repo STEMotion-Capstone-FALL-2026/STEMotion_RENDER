@@ -54,6 +54,24 @@ export const config = {
   concurrency: num(process.env.RENDER_CONCURRENCY, 1),
 
   /**
+   * Output quality. Flat graphics have hard edges and large gradients, which
+   * Remotion's defaults (JPEG frames at quality 80, default CRF) blur and band.
+   * PNG frames are lossless; CRF 16 keeps edges crisp at roughly 8-12 Mbps.
+   */
+  quality: {
+    imageFormat: (process.env.RENDER_IMAGE_FORMAT === 'jpeg' ? 'jpeg' : 'png') as 'png' | 'jpeg',
+    crf: num(process.env.RENDER_CRF, 16),
+  },
+
+  /**
+   * Browser tabs rendering frames of one clip in parallel. Empty lets Remotion
+   * choose (half the CPU cores), which is several times faster than one tab.
+   */
+  frameConcurrency: process.env.RENDER_FRAME_CONCURRENCY
+    ? num(process.env.RENDER_FRAME_CONCURRENCY, 1)
+    : null,
+
+  /**
    * MinIO / S3 object storage. Disabled means finished clips stay on local
    * disk and are served from /videos.
    */
