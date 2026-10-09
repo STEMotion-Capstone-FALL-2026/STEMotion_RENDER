@@ -13,7 +13,7 @@ import { jobStatuses } from './server.js';
  * Renders one clip to MP4, uploads to MinIO/local storage, and reports progress.
  */
 export const runRender = async (request: RenderRequest): Promise<string> => {
-  const { jobId, composition, inputProps, width, height, fps, callbackUrl } = request;
+  const { jobId, composition, inputProps, width, fps, callbackUrl } = request;
   const reportProgress = createProgressReporter(jobId, callbackUrl);
 
   jobStatuses.set(jobId, {
@@ -97,18 +97,25 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
   const fileName = `${jobId}.mp4`;
   const outputLocation = path.join(config.outputDir, fileName);
 
+  // Compositions are laid out on a 1920x1080 canvas. Other resolutions keep
+  // that canvas and scale the output, so a 1440p or 4K render has exactly the
+  // same layout as the preview instead of a stretched or cropped one.
+  const scale = width && width !== selected.width ? width / selected.width : 1;
+
   await renderMedia({
     serveUrl,
     composition: {
       ...selected,
-      width: width ?? selected.width,
-      height: height ?? selected.height,
       fps: fps ?? selected.fps,
     },
+    scale,
     codec: 'h264',
+    imageFormat: config.quality.imageFormat,
+    crf: config.quality.crf,
+    pixelFormat: 'yuv420p',
     outputLocation,
     inputProps,
-    concurrency: 1,
+    concurrency: config.frameConcurrency,
     onProgress: ({ progress }) => {
       const percent = Math.min(95, Math.round(10 + progress * 85));
       jobStatuses.set(jobId, {
