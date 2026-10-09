@@ -10,9 +10,9 @@
     "build": "tsc --noEmit"
   },
   "dependencies": {
-    "@remotion/bundler": "^4.0.218",
-    "@remotion/renderer": "^4.0.218",
-    "@remotion/tailwind": "^4.0.218",
+    "@remotion/bundler": "4.0.526",
+    "@remotion/renderer": "4.0.526",
+    "@remotion/tailwind": "4.0.526",
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",
     "bullmq": "^5.21.2",
@@ -25,7 +25,7 @@
     "minio": "^8.0.7",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "remotion": "^4.0.218"
+    "remotion": "4.0.526"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

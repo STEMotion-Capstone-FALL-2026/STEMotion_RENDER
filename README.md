@@ -36,6 +36,28 @@ npm run dev
 
 Kiểm tra: `curl http://localhost:4000/health`
 
+### Chạy bằng Docker
+
+Dịch vụ đóng gói luôn composition của `STEMotion_FE`, nên ba repo phải nằm cạnh
+nhau (`STEMotion_BE`, `STEMotion_FE`, `STEMotion_RENDER`). Từ `STEMotion_BE`:
+
+```bash
+docker compose up -d --build render
+docker compose logs -f render
+```
+
+Hoặc build riêng image từ thư mục này:
+
+```bash
+docker build --build-context fe=../STEMotion_FE -t stemotion-render .
+docker run -d -p 4000:4000 --shm-size=1g stemotion-render
+```
+
+- Sửa template trong FE thì phải build lại image, vì composition nằm sẵn trong image.
+- `--shm-size=1g` là bắt buộc: Chromium cần nhiều bộ nhớ chia sẻ hơn mức 64 MB mặc định.
+- Tiến trình chạy từ thư mục FE để Tailwind tìm thấy `tailwind.config.ts`.
+- `remotion` của dịch vụ được ghim cùng phiên bản với FE (4.0.526); nâng FE thì nâng cả ở đây.
+
 ## Cấu hình (.env)
 
 | Biến | Mặc định | Ghi chú |
