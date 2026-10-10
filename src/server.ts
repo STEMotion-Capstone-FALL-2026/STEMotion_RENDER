@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
-import type { NextFunction, Request, Response } from 'express';
+import { apiKeyGuard, validateRenderEnvelope } from './security.js';
 import cors from 'cors';
 import { config } from './config.js';
 import { createQueue, type RenderQueue } from './queue.js';
@@ -27,19 +27,7 @@ export interface JobStatusRecord {
 
 export const jobStatuses = new Map<string, JobStatusRecord>();
 
-/**
- * Guards the render endpoints with the shared key the Spring API sends.
- * An empty configured key disables the check for local development.
- */
-const requireApiKey = (req: Request, res: Response, next: NextFunction) => {
-  if (!config.apiKey) {
-    return next();
-  }
-  if (req.header('X-Api-Key') !== config.apiKey) {
-    return res.status(401).json({ error: 'Invalid or missing X-Api-Key' });
-  }
-  return next();
-};
+const requireApiKey = apiKeyGuard(config.apiKey);
 
 app.get('/health', (_req, res) => {
   res.json({
@@ -50,7 +38,7 @@ app.get('/health', (_req, res) => {
 });
 
 /** Tra cứu tiến độ render (polling cho Client / FE) */
-app.get('/render-status/:jobId', (req, res) => {
+app.get('/render-status/:jobId', requireApiKey, (req, res) => {
   const jobId = req.params.jobId;
   const statusObj = jobStatuses.get(jobId);
   if (!statusObj) {
@@ -118,7 +106,7 @@ app.get('/videos/:filename', (req, res) => {
 app.use('/audio', express.static(path.join(config.outputDir, 'audio')));
 
 /** Nghe thử giọng đọc AI TTS: GET /tts-preview?text=... (hỗ trợ cache & range streaming) */
-app.get('/tts-preview', async (req, res) => {
+app.get('/tts-preview', requireApiKey, async (req, res) => {
   const text = ((req.query.text as string) || '').trim();
   if (!text) {
     return res.status(400).json({ error: 'Missing text parameter' });
@@ -177,7 +165,7 @@ app.get('/tts-preview', async (req, res) => {
 });
 
 /** Đồng bộ nhanh thời lượng script theo AI TTS: POST /sync-durations */
-app.post('/sync-durations', async (req, res) => {
+app.post('/sync-durations', requireApiKey, async (req, res) => {
   try {
     const script = req.body?.script;
     const fps = req.body?.fps || 30;
@@ -225,14 +213,15 @@ app.post('/sync-durations', async (req, res) => {
 app.post('/render', requireApiKey, async (req, res) => {
   const body = req.body as Partial<RenderRequest>;
 
-  if (!body.jobId || !body.composition || !body.inputProps) {
-    return res.status(400).json({ error: 'jobId, composition and inputProps are required' });
+  const validationError = validateRenderEnvelope(body, config.defaultCallbackUrl);
+  if (validationError) {
+    return res.status(400).json({ error: validationError });
   }
 
   const request: RenderRequest = {
-    jobId: body.jobId,
-    composition: body.composition,
-    inputProps: body.inputProps,
+    jobId: body.jobId!,
+    composition: body.composition!,
+    inputProps: body.inputProps!,
     width: body.width ?? 1920,
     height: body.height ?? 1080,
     fps: body.fps ?? 30,

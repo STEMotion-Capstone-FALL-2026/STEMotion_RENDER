@@ -10,14 +10,18 @@ import type { RenderCallback } from './types.js';
  */
 export const postCallback = async (url: string | undefined, payload: RenderCallback): Promise<void> => {
   const target = url ?? config.defaultCallbackUrl;
+  if (!config.apiKey || target !== config.defaultCallbackUrl) {
+    throw new Error('Callback key or configured destination is invalid');
+  }
   try {
     const response = await fetch(target, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Render-Api-Key': config.apiKey || 'stemotion_render_secret_key_2026',
+        'X-Render-Api-Key': config.apiKey,
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (!response.ok) {

@@ -29,6 +29,9 @@ jobs:
       - name: Type check
         run: npx tsc --noEmit
 
+      - name: Worker security contract
+        run: npm test
+
       # Remotion needs headless Chromium; installing it here catches a broken
       # renderer dependency before it reaches a worker in production.
       - name: Install Chromium for Remotion

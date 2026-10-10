@@ -15,7 +15,7 @@ const num = (value: string | undefined, fallback: number) => {
 export const config = {
   port: num(process.env.PORT, 4000),
 
-  /** Shared secret the API sends as X-Api-Key. Empty disables the check. */
+  /** Shared secret the API sends as X-Api-Key. Empty rejects compute requests. */
   apiKey: process.env.RENDER_SERVICE_KEY ?? '',
 
   /**
