@@ -35,7 +35,7 @@ jobs:
       # Remotion needs headless Chromium; installing it here catches a broken
       # renderer dependency before it reaches a worker in production.
       - name: Install Chromium for Remotion
-        run: npx @remotion/cli browser ensure
+        run: npx --yes --package=@remotion/cli@4.0.526 remotion browser ensure
 
       - name: Smoke test the server boots
         run: |
