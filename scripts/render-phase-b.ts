@@ -66,6 +66,10 @@ if(process.argv.includes('--video')||process.argv.includes('--preview')){
  const inputProps={script};const composition=await selectComposition({serveUrl,id:'PhaseBVideo',inputProps});
  await renderMedia({serveUrl,composition,inputProps,codec:'h264',outputLocation:path.join(output,process.argv.includes('--video')?'PhaseBDemo.mp4':'PhaseBVisualPreview.mp4'),concurrency:2,crf:18,onProgress:({progress})=>{const pct=Math.floor(progress*100);if(pct%10===0&&pct!==last){last=pct;console.log(`Video ${pct}%`);}}});
  const videoFile=path.join(output,process.argv.includes('--video')?'PhaseBDemo.mp4':'PhaseBVisualPreview.mp4');
+ // AAC encoder padding can extend the container past the exact video duration.
+ const intermediate=videoFile+'.render.mp4';await fs.rename(videoFile,intermediate);
+ await promisify(execFile)(mediaBinary('ffmpeg'),['-y','-v','error','-i',intermediate,'-t','60','-c:v','copy','-c:a','aac','-b:a','192k','-movflags','+faststart',videoFile],{windowsHide:true,timeout:30000});
+ await fs.unlink(intermediate);
  const {stdout}=await promisify(execFile)(mediaBinary('ffprobe'),['-v','error','-show_entries','format=duration:stream=codec_type,width,height,nb_frames','-of','json',videoFile],{windowsHide:true,timeout:15000});
  const media=JSON.parse(stdout);
  assert.ok(Math.abs(Number(media.format.duration)-60)<.05,'Video duration must be 60 seconds');
