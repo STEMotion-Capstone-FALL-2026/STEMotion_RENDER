@@ -11,14 +11,14 @@ import {phaseBPlans,phaseBScript} from '../../STEMotion_FE/src/remotion/director
 import {config} from '../src/config.ts';
 import {synthesizeFpt,measureAudio,allocateAudioFrames,fitNarration,mediaBinary} from '../src/fptNarration.ts';
 const root=path.resolve(import.meta.dirname,'../../STEMotion_FE');
-const output=path.join(root,'.local-artifacts/phase-b');await fs.mkdir(output,{recursive:true});
+const edge=process.argv.includes('--edge');
+const output=path.join(root,'.local-artifacts',edge?'phase-b':'phase-b-fpt');await fs.mkdir(output,{recursive:true});
 const readJson=async(p:string)=>JSON.parse(await fs.readFile(p,'utf8'));
 const registry=await readJson(path.join(root,'src/remotion/director/registry.json'));
 assert.deepEqual(registry,await readJson(path.join(root,'../STEMotion_BE/src/main/resources/director-registry.json')));
 const plans=structuredClone(phaseBPlans);
 const assets=['force_vector','orbit_path','pendulum','lens','wave','atom','molecule','flask','element_tile'];
 let script=phaseBScript(plans);
-const edge=process.argv.includes('--edge');
 const tts={...config.tts,speed:-1};
 const voice=edge?'vi-VN-HoaiMyNeural':tts.voice;
 const provider=edge?'edge-tts-7.2.8':'FPT.AI';
