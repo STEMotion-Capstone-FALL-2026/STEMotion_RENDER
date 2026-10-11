@@ -1,3 +1,4 @@
+import {synthesizeGoogleCloud} from './googleCloudNarration.js';
 import {synthesizeFpt} from './fptNarration.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,36 +30,8 @@ export function narrationOptions(ttsVoice?: string) {
 }
 const synthesizeWithFpt = (text: string, outPath: string, ttsVoice?: string): Promise<number> => synthesizeFpt(text, outPath, narrationOptions(ttsVoice));
 
-const synthesizeWithGoogleCloud = async (text: string, outPath: string, ttsVoice?: string): Promise<number | null> => {
-  const res = await fetch(
-    `https://texttospeech.googleapis.com/v1/text:synthesize?key=${config.tts.apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        input: { text },
-        voice: { languageCode: 'vi-VN', name: narrationOptions(ttsVoice).voice || undefined },
-        audioConfig: { audioEncoding: 'MP3', speakingRate: config.tts.speed || 1 },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    console.warn(`[tts] Google TTS responded ${res.status}`);
-    return null;
-  }
-
-  const body = (await res.json()) as { audioContent?: string };
-  if (!body.audioContent) {
-    console.warn('[tts] Google TTS returned no audio');
-    return null;
-  }
-
-  const buffer = Buffer.from(body.audioContent, 'base64');
-  fs.writeFileSync(outPath, buffer);
-  const durationMs = getMP3Duration(buffer);
-  return durationMs > 0 ? durationMs / 1000 : text.trim().split(/\s+/).length / 2.2;
-};
+const synthesizeWithGoogleCloud = (text: string, outPath: string, ttsVoice?: string): Promise<number | null> =>
+  synthesizeGoogleCloud(text, outPath, narrationOptions(ttsVoice));
 
 /** Free Google TTS (via google-tts-api, no API key required) */
 export const synthesizeWithFreeGoogle = async (text: string, outPath: string): Promise<number | null> => {
