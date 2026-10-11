@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Remotion render service for STEMotion: queues render jobs and produces 1080p MP4 clips",
   "scripts": {
-    "test": "node --import tsx --test src/security.test.ts src/fptNarration.test.ts",
+    "test": "node --import tsx --test src/security.test.ts src/fptNarration.test.ts src/ttsVoice.test.ts",
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "build": "tsc --noEmit"

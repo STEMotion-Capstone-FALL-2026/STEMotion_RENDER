@@ -23,9 +23,13 @@ export interface NarrationInput {
   text: string;
 }
 
-const synthesizeWithFpt = (text: string, outPath: string): Promise<number> => synthesizeFpt(text, outPath, config.tts);
+export function narrationOptions(ttsVoice?: string) {
+  if (ttsVoice != null && !/^[A-Za-z][A-Za-z0-9-]{1,80}$/.test(ttsVoice)) throw new Error('Invalid TTS voice');
+  return {...config.tts, voice: ttsVoice ?? config.tts.voice};
+}
+const synthesizeWithFpt = (text: string, outPath: string, ttsVoice?: string): Promise<number> => synthesizeFpt(text, outPath, narrationOptions(ttsVoice));
 
-const synthesizeWithGoogleCloud = async (text: string, outPath: string): Promise<number | null> => {
+const synthesizeWithGoogleCloud = async (text: string, outPath: string, ttsVoice?: string): Promise<number | null> => {
   const res = await fetch(
     `https://texttospeech.googleapis.com/v1/text:synthesize?key=${config.tts.apiKey}`,
     {
@@ -33,7 +37,7 @@ const synthesizeWithGoogleCloud = async (text: string, outPath: string): Promise
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         input: { text },
-        voice: { languageCode: 'vi-VN', name: config.tts.voice || undefined },
+        voice: { languageCode: 'vi-VN', name: narrationOptions(ttsVoice).voice || undefined },
         audioConfig: { audioEncoding: 'MP3', speakingRate: config.tts.speed || 1 },
       }),
     }
@@ -80,20 +84,21 @@ export const synthesizeWithFreeGoogle = async (text: string, outPath: string): P
  */
 export const synthesizeSingleText = async (
   text: string,
-  outPath: string
+  outPath: string,
+  ttsVoice?: string
 ): Promise<{ durationSec: number | null; provider: NarrationTrack['provider'] }> => {
   let durationSec: number | null = null;
   let provider: NarrationTrack['provider'] = 'none';
 
   if (config.tts.enabled && config.tts.provider === 'fpt') {
-    return {durationSec:await synthesizeWithFpt(text,outPath),provider:'fpt'};
+    return {durationSec:await synthesizeWithFpt(text,outPath,ttsVoice),provider:'fpt'};
   }
   if (config.tts.enabled && config.tts.apiKey) {
     if (config.tts.provider === 'google') {
-      durationSec = await synthesizeWithGoogleCloud(text, outPath);
+      durationSec = await synthesizeWithGoogleCloud(text, outPath,ttsVoice);
       if (durationSec !== null) provider = 'google';
     } else {
-      durationSec = await synthesizeWithFpt(text, outPath);
+      durationSec = await synthesizeWithFpt(text, outPath,ttsVoice);
       if (durationSec !== null) provider = 'fpt';
     }
   }
@@ -112,7 +117,8 @@ export const synthesizeSingleText = async (
  */
 export const synthesizeNarration = async (
   jobId: string,
-  scenes: NarrationInput[]
+  scenes: NarrationInput[],
+  ttsVoice?: string
 ): Promise<NarrationTrack> => {
   const dir = path.join(config.outputDir, 'audio', jobId);
   fs.mkdirSync(dir, { recursive: true });
@@ -125,7 +131,7 @@ export const synthesizeNarration = async (
 
     const outPath = path.join(dir, `${scene.sceneId}.mp3`);
     try {
-      const { durationSec, provider } = await synthesizeSingleText(scene.text, outPath);
+      const { durationSec, provider } = await synthesizeSingleText(scene.text, outPath,ttsVoice);
       if (provider !== 'none') {
         providerUsed = provider;
       }

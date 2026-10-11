@@ -24,6 +24,11 @@ test('BE-shaped render request accepts only fixed callback and safe filenames', 
     { ...valid, callbackUrl: 'http://169.254.169.254/' },
     { ...valid, composition: 'Unknown' },
     { ...valid, fps: 1 },
+    { ...valid, fps: 60 },
+    { ...valid, width: 1280, height: 1080 },
+    { ...valid, width: 3840, height: 2160 },
+    { ...valid, inputProps: {script: {fps:60,scenes:[{}]}} },
+    { ...valid, ttsVoice: '../escape' },
     { ...valid, inputProps: { scenes: [{}] } },
   ]) assert.notEqual(validateRenderEnvelope(invalid, callback), null);
 });
