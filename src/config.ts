@@ -91,8 +91,8 @@ export const config = {
   },
 
   /**
-   * Vietnamese narration. Without a key the clip renders silently rather than
-   * failing, so a missing credential never blocks production.
+   * Vietnamese narration. Enabled FPT fails the job on synthesis errors; it
+   * never silently swaps provider or invents timing.
    */
   tts: {
     enabled: (process.env.USE_TTS ?? 'false').toLowerCase() === 'true',

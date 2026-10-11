@@ -1,3 +1,4 @@
+import {synthesizeFpt} from './fptNarration.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as googleTTS from 'google-tts-api';
@@ -22,54 +23,7 @@ export interface NarrationInput {
   text: string;
 }
 
-/** FPT.AI answers with a URL that takes a moment to become downloadable. */
-const FPT_POLL_ATTEMPTS = 10;
-const FPT_POLL_DELAY_MS = 1500;
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-const synthesizeWithFpt = async (text: string, outPath: string): Promise<number | null> => {
-  const res = await fetch('https://api.fpt.ai/hmi/tts/v5', {
-    method: 'POST',
-    headers: {
-      'api-key': config.tts.apiKey,
-      'api_key': config.tts.apiKey,
-      'speed': String(config.tts.speed),
-      'voice': config.tts.voice,
-      'Cache-Control': 'no-cache',
-    },
-    body: text,
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    console.warn(`[tts] FPT.AI responded ${res.status}: ${errText}`);
-    return null;
-  }
-
-  const body = (await res.json()) as { async?: string; message?: string; error?: number };
-  const audioUrl = body.async || (body.message && body.message.startsWith('http') ? body.message : undefined);
-
-  if (!audioUrl) {
-    console.warn('[tts] FPT.AI returned no audio url', body);
-    return null;
-  }
-
-  // The file is produced asynchronously; poll until it is downloadable.
-  for (let attempt = 0; attempt < FPT_POLL_ATTEMPTS; attempt++) {
-    await sleep(FPT_POLL_DELAY_MS);
-    const audio = await fetch(audioUrl).catch(() => null);
-    if (audio?.ok) {
-      const buffer = Buffer.from(await audio.arrayBuffer());
-      fs.writeFileSync(outPath, buffer);
-      const durationMs = getMP3Duration(buffer);
-      return durationMs > 0 ? durationMs / 1000 : text.trim().split(/\s+/).length / 2.2;
-    }
-  }
-
-  console.warn('[tts] FPT.AI audio was not ready in time');
-  return null;
-};
+const synthesizeWithFpt = (text: string, outPath: string): Promise<number> => synthesizeFpt(text, outPath, config.tts);
 
 const synthesizeWithGoogleCloud = async (text: string, outPath: string): Promise<number | null> => {
   const res = await fetch(
@@ -131,6 +85,9 @@ export const synthesizeSingleText = async (
   let durationSec: number | null = null;
   let provider: NarrationTrack['provider'] = 'none';
 
+  if (config.tts.enabled && config.tts.provider === 'fpt') {
+    return {durationSec:await synthesizeWithFpt(text,outPath),provider:'fpt'};
+  }
   if (config.tts.enabled && config.tts.apiKey) {
     if (config.tts.provider === 'google') {
       durationSec = await synthesizeWithGoogleCloud(text, outPath);
@@ -185,6 +142,7 @@ export const synthesizeNarration = async (
         console.log(`[tts] Cảnh ${scene.sceneId}: Lời đọc "${scene.text.slice(0, 30)}..." -> ${durationSec.toFixed(2)}s`);
       }
     } catch (error) {
+      if (config.tts.enabled && config.tts.provider === 'fpt') throw error;
       console.warn(`[tts] Scene ${scene.sceneId} narration error:`, error);
     }
   }

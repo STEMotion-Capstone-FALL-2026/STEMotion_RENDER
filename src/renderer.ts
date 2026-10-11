@@ -1,3 +1,4 @@
+import {applyNarrationTiming} from './narrationTiming.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { renderMedia, selectComposition } from '@remotion/renderer';
@@ -62,7 +63,8 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
       if (seg) {
         scene.narrationAudioUrl = seg.dataUrl || `${config.audioBaseUrl}/${jobId}/${scene.id}.mp3`;
         const targetSec = Math.max(2.5, seg.durationSec + 0.6);
-        scene.durationInFrames = Math.round(targetSec * (fps || 30));
+        scene.durationInFrames = Math.ceil(targetSec * (fps || 30));
+          if (scene.visualPlan) scene.visualPlan.duration_sec = scene.durationInFrames / (fps || 30);
       }
     }
     if (inputProps?.script) {
