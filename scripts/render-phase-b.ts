@@ -12,6 +12,9 @@ import {config} from '../src/config.ts';
 import {synthesizeFpt,measureAudio,allocateAudioFrames,fitNarration,mediaBinary} from '../src/fptNarration.ts';
 const root=path.resolve(import.meta.dirname,'../../STEMotion_FE');
 const edge=process.argv.includes('--edge');
+// Optional, measured calibration of the local encoder; never infer speech duration from it.
+const audioOffset=Number(process.argv.find(arg=>arg.startsWith('--audio-offset-sec='))?.split('=')[1]??0);
+assert.ok(Number.isFinite(audioOffset)&&Math.abs(audioOffset)<=.1,'Audio timestamp offset must be within 100ms');
 const output=path.join(root,'.local-artifacts',edge?'phase-b':'phase-b-fpt');await fs.mkdir(output,{recursive:true});
 const readJson=async(p:string)=>JSON.parse(await fs.readFile(p,'utf8'));
 const registry=await readJson(path.join(root,'src/remotion/director/registry.json'));
@@ -66,9 +69,10 @@ if(process.argv.includes('--video')||process.argv.includes('--preview')){
  const inputProps={script};const composition=await selectComposition({serveUrl,id:'PhaseBVideo',inputProps});
  await renderMedia({serveUrl,composition,inputProps,codec:'h264',outputLocation:path.join(output,process.argv.includes('--video')?'PhaseBDemo.mp4':'PhaseBVisualPreview.mp4'),concurrency:2,crf:18,onProgress:({progress})=>{const pct=Math.floor(progress*100);if(pct%10===0&&pct!==last){last=pct;console.log(`Video ${pct}%`);}}});
  const videoFile=path.join(output,process.argv.includes('--video')?'PhaseBDemo.mp4':'PhaseBVisualPreview.mp4');
- // AAC encoder padding can extend the container past the exact video duration.
+ // Bound container duration without encoding AAC twice (which adds another audio delay).
  const intermediate=videoFile+'.render.mp4';await fs.rename(videoFile,intermediate);
- await promisify(execFile)(mediaBinary('ffmpeg'),['-y','-v','error','-i',intermediate,'-t','60','-c:v','copy','-c:a','aac','-b:a','192k','-movflags','+faststart',videoFile],{windowsHide:true,timeout:30000});
+ const mapping=audioOffset===0?[]:['-itsoffset',String(audioOffset),'-i',intermediate,'-map','0:v:0','-map','1:a:0'];
+ await promisify(execFile)(mediaBinary('ffmpeg'),['-y','-v','error','-i',intermediate,...mapping,'-t','60','-c:v','copy','-c:a','copy','-avoid_negative_ts','disabled','-use_editlist','1','-movflags','+faststart',videoFile],{windowsHide:true,timeout:30000});
  await fs.unlink(intermediate);
  const {stdout}=await promisify(execFile)(mediaBinary('ffprobe'),['-v','error','-show_entries','format=duration:stream=codec_type,width,height,nb_frames','-of','json',videoFile],{windowsHide:true,timeout:15000});
  const media=JSON.parse(stdout);
@@ -76,6 +80,7 @@ if(process.argv.includes('--video')||process.argv.includes('--preview')){
  assert.ok(media.streams.some((s:any)=>s.codec_type==='audio'),'Audio stream missing');
  assert.ok(media.streams.some((s:any)=>s.codec_type==='video'&&s.width===1920&&s.height===1080&&Number(s.nb_frames)===1800),'1080p / 1800 frames required');
  await fs.writeFile(path.join(output,'media-verification.json'),JSON.stringify(media,null,2));
+ await fs.writeFile(path.join(output,'export-settings.json'),JSON.stringify({audioTimestampOffsetSec:audioOffset,audioReencoded:false},null,2));
  console.log(process.argv.includes('--video')?`PhaseBDemo: ${provider} narration + licensed music rendered`:'VISUAL PREVIEW ONLY: music, no narration; editorial timing');
 }
 console.log(`Artifacts: ${output}`);
