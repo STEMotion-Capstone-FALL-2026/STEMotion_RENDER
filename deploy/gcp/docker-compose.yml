@@ -1,0 +1,54 @@
+name: stemotion-worker
+services:
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: [redis-server, --appendonly, 'yes', --maxmemory, 128mb, --maxmemory-policy, noeviction]
+    volumes:
+      - redis-data:/data
+    mem_limit: 256m
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '3'}
+  worker:
+    image: ${WORKER_IMAGE:?Set WORKER_IMAGE}
+    platform: linux/amd64
+    restart: unless-stopped
+    init: true
+    shm_size: 512mb
+    mem_limit: 3g
+    ports:
+      - '${WORKER_BIND_ADDRESS:-127.0.0.1}:4000:4000'
+    depends_on:
+      redis: {condition: service_healthy}
+    environment:
+      PORT: '4000'
+      RENDER_SERVICE_KEY: ${WORKER_API_KEY:?Set WORKER_API_KEY}
+      USE_REDIS: 'true'
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      RENDER_CONCURRENCY: '1'
+      RENDER_FRAME_CONCURRENCY: '1'
+      USE_MINIO: 'false'
+      OUTPUT_DIR: /data/output
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?Set PUBLIC_BASE_URL}
+      AUDIO_BASE_URL: http://127.0.0.1:4000/audio
+      API_CALLBACK_URL: ${API_CALLBACK_URL:?Set API_CALLBACK_URL}
+      USE_TTS: ${USE_TTS:-true}
+      TTS_PROVIDER: fpt
+      TTS_API_KEY: ${TTS_API_KEY:-}
+      TTS_VOICE: ${TTS_VOICE:-banmai}
+      TTS_SPEED: ${TTS_SPEED:-0}
+    volumes:
+      - worker-output:/data/output
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '3'}
+volumes:
+  redis-data:
+  worker-output:

@@ -1,0 +1,32 @@
+{
+  "tests": {
+    "gcloudScriptPowerShellSyntax": "pass",
+    "workerFailed": 0,
+    "bootstrapBashSyntax": "pass",
+    "workerPassed": 10,
+    "composeConfig": "pass"
+  },
+  "smoke": {
+    "height": 1080,
+    "fps": "30/1",
+    "durationSeconds": 2.0,
+    "elapsedSeconds": 32.545,
+    "browserDownloadedAtRuntime": false,
+    "width": 1920,
+    "completionCallback": true,
+    "ttsVerified": false,
+    "codec": "h264"
+  },
+  "image": {
+    "platform": "linux/amd64",
+    "workerBaseCommit": "84a72fd1af79d5c75525f406620d8e5c0be76170",
+    "imageId": "sha256:26c3c46f6ce01a8710395fecb52ebfb644896fd01484a0e2e4274931cd3e112b",
+    "tarSha256": "4c5c6cd636ddbaec91ccfb22561dfc23b9607f7b37f51af22e2380a1e6dfca69",
+    "tag": "stemotion-render:gcp-20261011",
+    "tarBytes": 571350016,
+    "preparedUtc": "2026-10-11T12:27:41.6186986Z",
+    "feCommit": "bb03f2100563506bccb97b44224590c280b1f9f7"
+  },
+  "productionChanged": false,
+  "cloudResourcesCreated": false
+}

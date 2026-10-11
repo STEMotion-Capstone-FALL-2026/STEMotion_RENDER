@@ -4,3 +4,6 @@ output
 .git
 .github
 *.log
+.audit
+deploy/gcp/.local
+.env.*

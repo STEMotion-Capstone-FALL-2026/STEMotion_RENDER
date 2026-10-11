@@ -33,13 +33,12 @@ COPY --from=fe package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY --from=fe tsconfig.json tailwind.config.ts postcss.config.mjs remotion.config.ts ./
 COPY --from=fe src ./src
+COPY --from=fe public ./public
 
 # Render service.
 WORKDIR /workspace/STEMotion_RENDER
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
-# Download Remotion's headless Chromium at build time, not on the first job.
-RUN node --input-type=module -e "import { ensureBrowser } from '@remotion/renderer'; await ensureBrowser();"
 COPY tsconfig.json ./
 COPY src ./src
 
@@ -49,6 +48,8 @@ ENV NODE_ENV=production \
 # Tailwind looks for its config in the working directory, so the process runs
 # from the front end folder; every other path the service uses is absolute.
 WORKDIR /workspace/STEMotion_FE
+# Browser cache is relative to cwd; install from the same directory as runtime.
+RUN node -e "require('/workspace/STEMotion_RENDER/node_modules/@remotion/renderer').ensureBrowser().catch((error) => { console.error(error); process.exit(1); });"
 EXPOSE 4000
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
