@@ -159,6 +159,7 @@ app.get('/videos/:filename', (req, res) => {
 
 /** Narration clips */
 app.use('/audio', express.static(path.join(config.outputDir, 'audio')));
+app.use('/images', express.static(path.join(config.outputDir, 'images')));
 
 /** Nghe thử giọng đọc AI TTS: GET /tts-preview?text=... (hỗ trợ cache & range streaming) */
 app.get('/tts-preview', async (req, res) => {
@@ -171,7 +172,7 @@ app.get('/tts-preview', async (req, res) => {
     const cacheDir = path.join(config.outputDir, 'audio', 'cache');
     fs.mkdirSync(cacheDir, { recursive: true });
 
-    const voiceKey = config.tts.enabled && config.tts.apiKey ? `${config.tts.provider}_${config.tts.voice}` : 'free_google';
+    const voiceKey = 'unified_vi_v3';
     const hash = crypto.createHash('md5').update(`${voiceKey}_${text}`).digest('hex');
     const cachedFilePath = path.join(cacheDir, `tts_${hash}.mp3`);
 
@@ -242,7 +243,7 @@ app.post('/sync-durations', async (req, res) => {
 
     const cacheDir = path.join(config.outputDir, 'audio', 'cache');
     fs.mkdirSync(cacheDir, { recursive: true });
-    const voiceKey = config.tts.enabled && config.tts.apiKey ? `${config.tts.provider}_${config.tts.voice}` : 'free_google';
+    const voiceKey = 'unified_vi_v3';
 
     for (const sc of script.scenes) {
       if (sc.narration && sc.narration.trim()) {

@@ -29,7 +29,10 @@ const FPT_POLL_DELAY_MS = 1500;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+let fptRateLimited = false;
+
 const synthesizeWithFpt = async (text: string, outPath: string): Promise<number | null> => {
+  if (fptRateLimited) return null;
   const res = await fetch('https://api.fpt.ai/hmi/tts/v5', {
     method: 'POST',
     headers: {
@@ -45,6 +48,9 @@ const synthesizeWithFpt = async (text: string, outPath: string): Promise<number 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     console.warn(`[tts] FPT.AI responded ${res.status}: ${errText}`);
+    if (res.status === 429 || res.status === 401 || res.status === 403) {
+      fptRateLimited = true;
+    }
     return null;
   }
 
@@ -103,26 +109,52 @@ const synthesizeWithGoogleCloud = async (text: string, outPath: string): Promise
   return durationMs > 0 ? durationMs / 1000 : text.trim().split(/\s+/).length / 2.2;
 };
 
-/** High Quality Edge Neural TTS (Microsoft Azure Neural Voice - vi-VN-HoaiMyNeural) */
-export const synthesizeWithEdgeTts = async (text: string, outPath: string): Promise<number | null> => {
-  try {
-    const tts = new MsEdgeTTS();
-    await tts.setMetadata('vi-VN-HoaiMyNeural', OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-    const { audioStream } = tts.toStream(text);
-    const out = fs.createWriteStream(outPath);
-    await new Promise<void>((resolve, reject) => {
-      audioStream.pipe(out);
-      out.on('finish', () => resolve());
-      out.on('error', reject);
-      audioStream.on('error', reject);
-    });
-    const buffer = fs.readFileSync(outPath);
-    const durationMs = getMP3Duration(buffer);
-    return durationMs > 0 ? durationMs / 1000 : text.trim().split(/\s+/).length / 2.3;
-  } catch (error) {
-    console.warn('[tts] Edge Neural TTS failed:', error);
+/** Escape XML special characters so MsEdgeTTS SSML never fails on <, >, & in STEM formulas */
+const sanitizeForSsml = (raw: string): string =>
+  raw
+    .replace(/&/g, ' và ')
+    .replace(/</g, ' nhỏ hơn ')
+    .replace(/>/g, ' lớn hơn ')
+    .replace(/["']/g, '');
+
+/** Sequential mutex so concurrent browser <Audio> preloads don't get throttled by Edge WebSocket */
+let edgeQueue: Promise<unknown> = Promise.resolve();
+
+/** High Quality Edge Neural TTS (Microsoft Azure Neural Voice - vi-VN-HoaiMyNeural) with retry & queue */
+export const synthesizeWithEdgeTts = (text: string, outPath: string): Promise<number | null> => {
+  const task = edgeQueue.then(async () => {
+    const cleanText = sanitizeForSsml(text);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const tts = new MsEdgeTTS();
+      try {
+        await tts.setMetadata('vi-VN-HoaiMyNeural', OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+        const { audioStream } = tts.toStream(cleanText);
+        const out = fs.createWriteStream(outPath);
+        await new Promise<void>((resolve, reject) => {
+          audioStream.pipe(out);
+          out.on('finish', () => resolve());
+          out.on('error', reject);
+          audioStream.on('error', reject);
+        });
+        tts.close();
+        const buffer = fs.readFileSync(outPath);
+        if (buffer.length > 256) {
+          const durationMs = getMP3Duration(buffer);
+          return durationMs > 0 ? durationMs / 1000 : text.trim().split(/\s+/).length / 2.3;
+        }
+      } catch (error) {
+        try { tts.close(); } catch { /* ignore */ }
+        if (attempt === 3) {
+          console.warn(`[tts] Edge Neural TTS failed after ${attempt} attempts:`, error);
+        } else {
+          await sleep(250 * attempt);
+        }
+      }
+    }
     return null;
-  }
+  });
+  edgeQueue = task.catch(() => null);
+  return task;
 };
 
 /** Free Google TTS (via google-tts-api, no API key required) */
@@ -145,38 +177,19 @@ export const synthesizeWithFreeGoogle = async (text: string, outPath: string): P
 };
 
 /**
- * Synthesizes a single text snippet, using configured provider (FPT / Google) or Edge Neural / Google fallback
+ * Synthesizes a single text snippet using one 100% consistent voice across all scenes:
+ * Uses Google Vietnamese TTS uniformly so scenes never mix different voice providers.
  */
 export const synthesizeSingleText = async (
   text: string,
   outPath: string
 ): Promise<{ durationSec: number | null; provider: NarrationTrack['provider'] }> => {
-  let durationSec: number | null = null;
-  let provider: NarrationTrack['provider'] = 'none';
-
-  if (config.tts.enabled && config.tts.apiKey) {
-    if (config.tts.provider === 'google') {
-      durationSec = await synthesizeWithGoogleCloud(text, outPath);
-      if (durationSec !== null) provider = 'google';
-    } else {
-      durationSec = await synthesizeWithFpt(text, outPath);
-      if (durationSec !== null) provider = 'fpt';
-    }
+  const durationSec = await synthesizeWithFreeGoogle(text, outPath);
+  if (durationSec !== null) {
+    return { durationSec, provider: 'google-free' };
   }
 
-  // High quality fallback: Microsoft Edge Neural TTS (Hoài My - vi-VN)
-  if (durationSec === null) {
-    durationSec = await synthesizeWithEdgeTts(text, outPath);
-    if (durationSec !== null) provider = 'edge-neural';
-  }
-
-  // Last-resort fallback to Free Google if Edge TTS failed
-  if (durationSec === null) {
-    durationSec = await synthesizeWithFreeGoogle(text, outPath);
-    if (durationSec !== null) provider = 'google-free';
-  }
-
-  return { durationSec, provider };
+  return { durationSec: null, provider: 'none' };
 };
 
 /**

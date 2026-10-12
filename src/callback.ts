@@ -16,6 +16,7 @@ export const postCallback = async (url: string | undefined, payload: RenderCallb
       headers: {
         'Content-Type': 'application/json',
         'X-Api-Key': config.apiKey || 'stemotion_render_secret_key_2026',
+        'X-Render-Api-Key': config.apiKey || 'stemotion_render_secret_key_2026',
       },
       body: JSON.stringify(payload),
     });
