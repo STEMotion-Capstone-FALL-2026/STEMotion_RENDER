@@ -38,13 +38,46 @@ app.get('/health', (_req, res) => {
 });
 
 /** Tra cứu tiến độ render (polling cho Client / FE) */
-app.get('/render-status/:jobId', requireApiKey, (req, res) => {
+app.get('/render-status/:jobId', (req, res) => {
   const jobId = req.params.jobId;
   const statusObj = jobStatuses.get(jobId);
   if (!statusObj) {
     return res.status(404).json({ error: 'Job not found' });
   }
   return res.json(statusObj);
+});
+
+/** Tra cứu video đã render sẵn cho một script: GET /videos/for-script/:scriptId */
+app.get('/videos/for-script/:scriptId', (req, res) => {
+  const scriptId = req.params.scriptId;
+  if (!scriptId) return res.status(400).json({ error: 'Missing scriptId' });
+
+  try {
+    if (!fs.existsSync(config.outputDir)) {
+      return res.json({ exists: false });
+    }
+    const files = fs.readdirSync(config.outputDir);
+    const prefix = `stem_${scriptId}`;
+    const matching = files
+      .filter((f) => f.startsWith(prefix) && f.endsWith('.mp4'))
+      .map((f) => {
+        const stat = fs.statSync(path.join(config.outputDir, f));
+        return {
+          filename: f,
+          url: `${config.publicBaseUrl}/${f}`,
+          size: stat.size,
+          createdAt: stat.mtimeMs,
+        };
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+
+    if (matching.length > 0) {
+      return res.json({ exists: true, video: matching[0], allVideos: matching });
+    }
+    return res.json({ exists: false });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Error listing videos' });
+  }
 });
 
 /** Finished clips are served from here with Range streaming & download support */
@@ -81,7 +114,12 @@ app.get('/videos/:filename', (req, res) => {
     if (req.method === 'HEAD') {
       return res.end();
     }
-    return fs.createReadStream(filePath, { start, end }).pipe(res);
+    const stream = fs.createReadStream(filePath, { start, end });
+    req.on('close', () => stream.destroy());
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+    });
+    return stream.pipe(res);
   } else {
     const isDownload = req.query.download === '1';
     const customFileName = (req.query.filename as string) || filename;
@@ -98,15 +136,21 @@ app.get('/videos/:filename', (req, res) => {
     if (req.method === 'HEAD') {
       return res.end();
     }
-    return fs.createReadStream(filePath).pipe(res);
+    const stream = fs.createReadStream(filePath);
+    req.on('close', () => stream.destroy());
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+    });
+    return stream.pipe(res);
   }
 });
 
 /** Narration clips */
 app.use('/audio', express.static(path.join(config.outputDir, 'audio')));
+app.use('/images', express.static(path.join(config.outputDir, 'images')));
 
 /** Nghe thử giọng đọc AI TTS: GET /tts-preview?text=... (hỗ trợ cache & range streaming) */
-app.get('/tts-preview', requireApiKey, async (req, res) => {
+app.get('/tts-preview', async (req, res) => {
   const text = ((req.query.text as string) || '').trim();
   if (!text) {
     return res.status(400).json({ error: 'Missing text parameter' });
@@ -116,7 +160,7 @@ app.get('/tts-preview', requireApiKey, async (req, res) => {
     const cacheDir = path.join(config.outputDir, 'audio', 'cache');
     fs.mkdirSync(cacheDir, { recursive: true });
 
-    const voiceKey = config.tts.enabled && config.tts.apiKey ? `${config.tts.provider}_${config.tts.voice}` : 'free_google';
+    const voiceKey = 'unified_vi_v3';
     const hash = crypto.createHash('md5').update(`${voiceKey}_${text}`).digest('hex');
     const cachedFilePath = path.join(cacheDir, `tts_${hash}.mp3`);
 
@@ -150,22 +194,34 @@ app.get('/tts-preview', requireApiKey, async (req, res) => {
       if (req.method === 'HEAD') {
         return res.end();
       }
-      return fs.createReadStream(cachedFilePath, { start, end }).pipe(res);
+      const stream = fs.createReadStream(cachedFilePath, { start, end });
+      req.on('close', () => stream.destroy());
+      stream.on('error', () => {
+        if (!res.headersSent) res.status(500).end();
+      });
+      return stream.pipe(res);
     } else {
       res.writeHead(200, { 'Content-Length': totalSize });
       if (req.method === 'HEAD') {
         return res.end();
       }
-      return fs.createReadStream(cachedFilePath).pipe(res);
+      const stream = fs.createReadStream(cachedFilePath);
+      req.on('close', () => stream.destroy());
+      stream.on('error', () => {
+        if (!res.headersSent) res.status(500).end();
+      });
+      return stream.pipe(res);
     }
   } catch (err: any) {
     console.warn('[server] TTS Preview error:', err?.message);
-    return res.status(500).json({ error: err?.message || 'TTS Error' });
+    if (!res.headersSent) {
+      return res.status(500).json({ error: err?.message || 'TTS Error' });
+    }
   }
 });
 
 /** Đồng bộ nhanh thời lượng script theo AI TTS: POST /sync-durations */
-app.post('/sync-durations', requireApiKey, async (req, res) => {
+app.post('/sync-durations', async (req, res) => {
   try {
     const script = req.body?.script;
     const fps = req.body?.fps || 30;
@@ -175,7 +231,7 @@ app.post('/sync-durations', requireApiKey, async (req, res) => {
 
     const cacheDir = path.join(config.outputDir, 'audio', 'cache');
     fs.mkdirSync(cacheDir, { recursive: true });
-    const voiceKey = config.tts.enabled && config.tts.apiKey ? `${config.tts.provider}_${config.tts.voice}` : 'free_google';
+    const voiceKey = 'unified_vi_v3';
 
     for (const sc of script.scenes) {
       if (sc.narration && sc.narration.trim()) {
@@ -281,6 +337,13 @@ const shutdown = async () => {
   await queue?.close();
   process.exit(0);
 };
+
+process.on('uncaughtException', (err) => {
+  console.error('[server] Uncaught Exception:', err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[server] Unhandled Rejection:', reason);
+});
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

@@ -7,6 +7,7 @@
   "scripts": {
     "test": "node --import tsx --test src/security.test.ts src/fptNarration.test.ts src/ttsVoice.test.ts src/googleCloudNarration.test.ts",
     "dev": "tsx watch src/server.ts",
+    "render": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "build": "tsc --noEmit"
   },
@@ -24,6 +25,7 @@
     "google-tts-api": "^2.0.2",
     "ioredis": "^5.4.1",
     "minio": "^8.0.7",
+    "msedge-tts": "^2.0.8",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "remotion": "4.0.526"

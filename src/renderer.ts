@@ -101,7 +101,7 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
   const outputLocation = path.join(config.outputDir, fileName);
 
   // Compositions are laid out on a 1920x1080 canvas. Other resolutions keep
-  // that canvas; the public output contract is 1080p30 with exactly the
+  // that canvas and scale the output, so a 1440p or 4K render has exactly the
   // same layout as the preview instead of a stretched or cropped one.
   const scale = width && width !== selected.width ? width / selected.width : 1;
 

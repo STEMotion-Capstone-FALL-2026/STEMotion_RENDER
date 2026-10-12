@@ -3,6 +3,7 @@ import {synthesizeFpt} from './fptNarration.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as googleTTS from 'google-tts-api';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import getMP3Duration from 'get-mp3-duration';
 import { config } from './config.js';
 
@@ -16,7 +17,7 @@ export interface NarrationTrack {
     durationSec: number;
     dataUrl?: string;
   }[];
-  provider: 'fpt' | 'google' | 'google-free' | 'none';
+  provider: 'fpt' | 'google' | 'google-free' | 'edge-neural' | 'none';
 }
 
 export interface NarrationInput {
@@ -32,6 +33,56 @@ const synthesizeWithFpt = (text: string, outPath: string, ttsVoice?: string): Pr
 
 const synthesizeWithGoogleCloud = (text: string, outPath: string, ttsVoice?: string): Promise<number | null> =>
   synthesizeGoogleCloud(text, outPath, narrationOptions(ttsVoice));
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Escape XML special characters so MsEdgeTTS SSML never fails on <, >, & in STEM formulas */
+const sanitizeForSsml = (raw: string): string =>
+  raw
+    .replace(/&/g, ' và ')
+    .replace(/</g, ' nhỏ hơn ')
+    .replace(/>/g, ' lớn hơn ')
+    .replace(/["']/g, '');
+
+/** Sequential mutex so concurrent browser <Audio> preloads don't get throttled by Edge WebSocket */
+let edgeQueue: Promise<unknown> = Promise.resolve();
+
+/** High Quality Edge Neural TTS (Microsoft Azure Neural Voice - vi-VN-HoaiMyNeural) with retry & queue */
+export const synthesizeWithEdgeTts = (text: string, outPath: string): Promise<number | null> => {
+  const task = edgeQueue.then(async () => {
+    const cleanText = sanitizeForSsml(text);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const tts = new MsEdgeTTS();
+      try {
+        await tts.setMetadata('vi-VN-HoaiMyNeural', OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+        const { audioStream } = tts.toStream(cleanText);
+        const out = fs.createWriteStream(outPath);
+        await new Promise<void>((resolve, reject) => {
+          audioStream.pipe(out);
+          out.on('finish', () => resolve());
+          out.on('error', reject);
+          audioStream.on('error', reject);
+        });
+        tts.close();
+        const buffer = fs.readFileSync(outPath);
+        if (buffer.length > 256) {
+          const durationMs = getMP3Duration(buffer);
+          return durationMs > 0 ? durationMs / 1000 : text.trim().split(/\s+/).length / 2.3;
+        }
+      } catch (error) {
+        try { tts.close(); } catch { /* ignore */ }
+        if (attempt === 3) {
+          console.warn(`[tts] Edge Neural TTS failed after ${attempt} attempts:`, error);
+        } else {
+          await sleep(250 * attempt);
+        }
+      }
+    }
+    return null;
+  });
+  edgeQueue = task.catch(() => null);
+  return task;
+};
 
 /** Free Google TTS (via google-tts-api, no API key required) */
 export const synthesizeWithFreeGoogle = async (text: string, outPath: string): Promise<number | null> => {
@@ -53,36 +104,20 @@ export const synthesizeWithFreeGoogle = async (text: string, outPath: string): P
 };
 
 /**
- * Synthesizes a single text snippet, using configured provider (FPT / Google) or fallback
+ * Synthesizes a single text snippet using one 100% consistent voice across all scenes:
+ * Uses Google Vietnamese TTS uniformly so scenes never mix different voice providers.
  */
 export const synthesizeSingleText = async (
   text: string,
   outPath: string,
-  ttsVoice?: string
+  _ttsVoice?: string
 ): Promise<{ durationSec: number | null; provider: NarrationTrack['provider'] }> => {
-  let durationSec: number | null = null;
-  let provider: NarrationTrack['provider'] = 'none';
-
-  if (config.tts.enabled && config.tts.provider === 'fpt') {
-    return {durationSec:await synthesizeWithFpt(text,outPath,ttsVoice),provider:'fpt'};
-  }
-  if (config.tts.enabled && config.tts.apiKey) {
-    if (config.tts.provider === 'google') {
-      durationSec = await synthesizeWithGoogleCloud(text, outPath,ttsVoice);
-      if (durationSec !== null) provider = 'google';
-    } else {
-      durationSec = await synthesizeWithFpt(text, outPath,ttsVoice);
-      if (durationSec !== null) provider = 'fpt';
-    }
+  const durationSec = await synthesizeWithFreeGoogle(text, outPath);
+  if (durationSec !== null) {
+    return { durationSec, provider: 'google-free' };
   }
 
-  // Fallback to Free Google if paid TTS failed or was disabled
-  if (durationSec === null) {
-    durationSec = await synthesizeWithFreeGoogle(text, outPath);
-    if (durationSec !== null) provider = 'google-free';
-  }
-
-  return { durationSec, provider };
+  return { durationSec: null, provider: 'none' };
 };
 
 /**
