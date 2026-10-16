@@ -19,6 +19,12 @@ if (-not (Test-Path '.env')) { Fail 'chưa có file .env. Chạy: copy .env.exam
 if (-not (Test-Path 'node_modules')) { Fail 'chưa cài thư viện. Chạy: npm ci' }
 if (-not (Test-Path '..\STEMotion_FE\node_modules')) { Fail 'thiếu ..\STEMotion_FE (đã npm ci chưa?). Worker dựng video từ template của repo FE, hai repo phải nằm cạnh nhau.' }
 $cloudflared = Get-Command cloudflared -ErrorAction SilentlyContinue
+if (-not $cloudflared) {
+    # Just installed: a window opened before the install does not see the new PATH yet.
+    $known = @("${env:ProgramFiles(x86)}\cloudflared\cloudflared.exe", "$env:ProgramFiles\cloudflared\cloudflared.exe",
+               "$env:LOCALAPPDATA\Microsoft\WinGet\Links\cloudflared.exe") | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if ($known) { $cloudflared = Get-Command $known }
+}
 if (-not $cloudflared) { Fail 'chưa cài cloudflared (xem docs/HOME_HOSTING.md, bước 2).' }
 
 function EnvValue($name) {
