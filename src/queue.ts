@@ -1,6 +1,7 @@
 import { config } from './config.js';
 import { reportFailure, runRender } from './renderer.js';
 import type { RenderRequest } from './types.js';
+import { addOrReplace, type JobStore } from './jobStore.js';
 
 export interface RenderQueue {
   readonly driver: 'bullmq' | 'in-process';
@@ -44,13 +45,10 @@ const createBullQueue = async (): Promise<RenderQueue> => {
   return {
     driver: 'bullmq',
     async enqueue(request) {
-      await queue.add('render', request, {
-        jobId: request.jobId,
-        // The API owns the retry policy, so the queue does not retry on its own.
-        attempts: 1,
-        removeOnComplete: 50,
-        removeOnFail: 50,
-      });
+      const outcome = await addOrReplace(queue as unknown as JobStore<RenderRequest>, request.jobId, request);
+      if (outcome === 'already-queued') {
+        console.log(`[queue] job ${request.jobId} is already waiting or running; not queued twice`);
+      }
       return { jobId: request.jobId, estimatedSeconds: estimateSeconds(request) };
     },
     async cancel(jobId) {
