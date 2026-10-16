@@ -41,7 +41,7 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
     request.ttsVoice
   );
 
-  if (narration.provider !== 'none') {
+  if (narration && narration.provider !== 'none') {
     jobStatuses.set(jobId, {
       jobId,
       status: 'PROCESSING',
@@ -57,7 +57,7 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
   }
 
   // Hand each scene its narration audio URL and sync scene duration
-  if (narration.segments.length) {
+  if (narration?.segments.length) {
     const bySceneId = new Map(narration.segments.map((seg) => [seg.sceneId, seg]));
     for (const scene of scenes) {
       const seg = bySceneId.get(scene.id);

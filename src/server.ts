@@ -150,7 +150,7 @@ app.use('/audio', express.static(path.join(config.outputDir, 'audio')));
 app.use('/images', express.static(path.join(config.outputDir, 'images')));
 
 /** Nghe thử giọng đọc AI TTS: GET /tts-preview?text=... (hỗ trợ cache & range streaming) */
-app.get('/tts-preview', async (req, res) => {
+app.get('/tts-preview', requireApiKey, async (req, res) => {
   const text = ((req.query.text as string) || '').trim();
   if (!text) {
     return res.status(400).json({ error: 'Missing text parameter' });
@@ -221,7 +221,7 @@ app.get('/tts-preview', async (req, res) => {
 });
 
 /** Đồng bộ nhanh thời lượng script theo AI TTS: POST /sync-durations */
-app.post('/sync-durations', async (req, res) => {
+app.post('/sync-durations', requireApiKey, async (req, res) => {
   try {
     const script = req.body?.script;
     const fps = req.body?.fps || 30;

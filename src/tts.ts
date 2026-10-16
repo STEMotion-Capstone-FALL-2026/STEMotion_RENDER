@@ -96,28 +96,41 @@ export const synthesizeWithFreeGoogle = async (text: string, outPath: string): P
     const buffer = Buffer.concat(results.map(r => Buffer.from(r.base64, 'base64')));
     fs.writeFileSync(outPath, buffer);
     const durationMs = getMP3Duration(buffer);
-    return durationMs > 0 ? durationMs / 1000 : text.trim().split(/\s+/).length / 2.5;
+    return Number.isFinite(durationMs) && durationMs > 0 ? durationMs / 1000 : null;
   } catch (error) {
     console.warn('[tts] Free Google TTS failed:', error);
     return null;
   }
 };
 
-/**
- * Synthesizes a single text snippet using one 100% consistent voice across all scenes:
- * Uses Google Vietnamese TTS uniformly so scenes never mix different voice providers.
- */
+export interface NarrationProviders {
+  fpt: (text: string, outPath: string, voice?: string) => Promise<number | null>;
+  gcloud: (text: string, outPath: string, voice?: string) => Promise<number | null>;
+  free: (text: string, outPath: string) => Promise<number | null>;
+}
+
+const defaultProviders: NarrationProviders = {
+  fpt: synthesizeWithFpt,
+  gcloud: synthesizeWithGoogleCloud,
+  free: synthesizeWithFreeGoogle,
+};
+
+/** Uses the configured provider; provider errors never silently switch voices. */
 export const synthesizeSingleText = async (
   text: string,
   outPath: string,
-  _ttsVoice?: string
+  ttsVoice?: string,
+  providers: NarrationProviders = defaultProviders
 ): Promise<{ durationSec: number | null; provider: NarrationTrack['provider'] }> => {
-  const durationSec = await synthesizeWithFreeGoogle(text, outPath);
-  if (durationSec !== null) {
-    return { durationSec, provider: 'google-free' };
+  switch (String(config.tts.provider)) {
+    case 'fpt':
+      return { durationSec: await providers.fpt(text, outPath, ttsVoice), provider: 'fpt' };
+    case 'gcloud':
+    case 'google': // Keep the existing Google Cloud configuration compatible.
+      return { durationSec: await providers.gcloud(text, outPath, ttsVoice), provider: 'google' };
+    default:
+      return { durationSec: await providers.free(text, outPath), provider: 'google-free' };
   }
-
-  return { durationSec: null, provider: 'none' };
 };
 
 /**
@@ -126,8 +139,11 @@ export const synthesizeSingleText = async (
 export const synthesizeNarration = async (
   jobId: string,
   scenes: NarrationInput[],
-  ttsVoice?: string
-): Promise<NarrationTrack> => {
+  ttsVoice?: string,
+  providers: NarrationProviders = defaultProviders
+): Promise<NarrationTrack | null> => {
+  if (!config.tts.enabled) return null;
+
   const dir = path.join(config.outputDir, 'audio', jobId);
   fs.mkdirSync(dir, { recursive: true });
 
@@ -138,27 +154,16 @@ export const synthesizeNarration = async (
     if (!scene.text || !scene.text.trim()) continue;
 
     const outPath = path.join(dir, `${scene.sceneId}.mp3`);
-    try {
-      const { durationSec, provider } = await synthesizeSingleText(scene.text, outPath,ttsVoice);
-      if (provider !== 'none') {
-        providerUsed = provider;
-      }
-
-      if (durationSec !== null) {
-        const audioBuf = fs.readFileSync(outPath);
-        const dataUrl = `data:audio/mp3;base64,${audioBuf.toString('base64')}`;
-        segments.push({
-          sceneId: scene.sceneId,
-          audioPath: outPath,
-          durationSec,
-          dataUrl,
-        });
-        console.log(`[tts] Cảnh ${scene.sceneId}: Lời đọc "${scene.text.slice(0, 30)}..." -> ${durationSec.toFixed(2)}s`);
-      }
-    } catch (error) {
-      if (config.tts.enabled && config.tts.provider === 'fpt') throw error;
-      console.warn(`[tts] Scene ${scene.sceneId} narration error:`, error);
+    const { durationSec, provider } = await synthesizeSingleText(scene.text, outPath, ttsVoice, providers);
+    if (durationSec === null || !Number.isFinite(durationSec) || durationSec <= 0) {
+      throw new Error(`TTS failed for scene ${scene.sceneId}: no valid measured audio duration`);
     }
+    const audioBuf = fs.readFileSync(outPath);
+    if (!audioBuf.length) throw new Error(`TTS failed for scene ${scene.sceneId}: empty audio`);
+    providerUsed = provider;
+    const dataUrl = `data:audio/mp3;base64,${audioBuf.toString('base64')}`;
+    segments.push({ sceneId: scene.sceneId, audioPath: outPath, durationSec, dataUrl });
+    console.log(`[tts] Cảnh ${scene.sceneId}: Lời đọc "${scene.text.slice(0, 30)}..." -> ${durationSec.toFixed(2)}s`);
   }
 
   console.log(`[tts] Đã tạo thành công giọng đọc cho ${segments.length}/${scenes.length} phân cảnh (provider: ${providerUsed})`);
