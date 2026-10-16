@@ -1,0 +1,309 @@
+# Chạy worker render trên PC nhà qua Cloudflare Tunnel
+
+Hướng dẫn này dành cho người chưa từng làm network. Làm lần lượt từ trên xuống, mỗi
+bước đều có cách kiểm tra đã đúng chưa.
+
+## Bức tranh tổng thể
+
+```
+Trình duyệt ──→ FE (Vercel)
+                   │
+                   ▼
+              BE (Render)  ──── POST /render (kèm X-Api-Key) ────→  Cloudflare  ──→  Worker trên PC nhà
+                   ▲                                                  (tunnel)        (cổng 4000)
+                   └──────── POST /api/v1/render/callback (tiến độ, kết quả) ─────────────┘
+
+Trình duyệt ──── xem video https://<tunnel>/videos/<file>.mp4 ──→ Cloudflare ──→ Worker
+```
+
+- **BE và FE đã deploy thì giữ nguyên.** Chỉ đổi biến `RENDER_SERVICE_URL` của BE để trỏ
+  tới địa chỉ tunnel.
+- **Cloudflare Tunnel** cho PC nhà một địa chỉ `https://…` công khai mà **không cần mở cổng
+  modem/router** và không cần IP tĩnh.
+- **Video được phục vụ từ chính PC nhà.** Tắt PC thì video không xem được nữa (xem mục 6).
+
+## Cần chuẩn bị
+
+| Thứ | Ghi chú |
+|---|---|
+| PC Windows 10/11, macOS hoặc Linux | RAM 8 GB trở lên. Render dùng Chromium, càng nhiều nhân CPU càng nhanh. |
+| Node.js 22 trở lên | https://nodejs.org (chọn bản LTS) |
+| Git | https://git-scm.com/downloads |
+| Quyền vào Render Dashboard của service BE | để sửa biến môi trường |
+| Giá trị `RENDER_SERVICE_KEY` đang dùng ở BE | hỏi người quản lý Render; worker và BE phải dùng **cùng một chuỗi** |
+
+---
+
+## Bước 1: Cài worker trên PC nhà
+
+### 1.1 Tải code: hai repo phải nằm cạnh nhau
+
+Worker không có template riêng. Nó dựng video từ template trong repo **STEMotion_FE**, để
+video xuất ra giống hệt bản xem trước. Vì vậy phải clone **cả hai** repo vào **cùng một thư
+mục cha**:
+
+```bash
+mkdir stemotion && cd stemotion
+git clone https://github.com/STEMotion-Capstone-FALL-2026/STEMotion_FE.git
+git clone https://github.com/STEMotion-Capstone-FALL-2026/STEMotion_RENDER.git
+```
+
+Kết quả:
+
+```
+stemotion/
+├── STEMotion_FE/
+└── STEMotion_RENDER/
+```
+
+### 1.2 Cài thư viện cho cả hai repo
+
+```bash
+cd STEMotion_FE
+npm ci
+cd ../STEMotion_RENDER
+npm ci
+```
+
+`npm ci` chạy vài phút. Lần render đầu tiên, Remotion còn tự tải Chrome Headless Shell
+(khoảng 100 MB), nên PC cần có mạng.
+
+> **Linux:** Chromium cần thêm vài thư viện hệ thống. Trên Ubuntu/Debian:
+> `sudo apt install fonts-noto-core libasound2 libatk-bridge2.0-0 libatk1.0-0 libcairo2 libcups2 libdbus-1-3 libdrm2 libgbm1 libnss3 libpango-1.0-0 libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2`
+
+### 1.3 Tạo file `.env`
+
+Trong thư mục `STEMotion_RENDER`:
+
+```bash
+cp .env.example .env        # Windows (cmd): copy .env.example .env
+```
+
+Mở `.env` bằng Notepad hoặc VS Code và điền:
+
+| Biến | Bắt buộc? | Điền gì |
+|---|---|---|
+| `RENDER_SERVICE_KEY` | **Bắt buộc** | Giống **hệt** `RENDER_SERVICE_KEY` của BE trên Render. Sai một ký tự là BE bị từ chối (401). |
+| `API_CALLBACK_URL` | **Bắt buộc** | `https://stemotion-be.onrender.com/api/v1/render/callback`, tức địa chỉ BE thật + `/api/v1/render/callback`. Phải giống **hệt** `RENDER_CALLBACK_URL` của BE, nếu không worker từ chối job. |
+| `PUBLIC_BASE_URL` | **Bắt buộc** khi chạy tay | `https://<địa chỉ tunnel>/videos`, lấy ở bước 2. Dùng script ở mục 5 thì script tự điền, không cần sửa tay. |
+| `PORT` | Không | Mặc định `4000`. |
+| `USE_TTS`, `TTS_PROVIDER`, `TTS_API_KEY` | Không | Giọng đọc. `USE_TTS=false` thì video **không có tiếng**. Muốn có giọng miễn phí: `USE_TTS=true`, `TTS_PROVIDER=free`. Giọng FPT.AI: `TTS_PROVIDER=fpt` và `TTS_API_KEY=<key FPT>`. |
+| `USE_REDIS`, `USE_MINIO` | Không | Để `false`. PC nhà dùng hàng đợi trong máy và lưu video trên ổ đĩa. |
+| `RENDER_FRAME_CONCURRENCY` | Không | Để trống. Máy yếu, render bị treo thì đặt `1`. |
+
+### 1.4 Chạy thử ở máy
+
+```bash
+npm start
+```
+
+Cửa sổ hiện các dòng như:
+
+```
+[server] STEMotion render service listening on :::4000 (http://localhost:4000)
+[server] finished clips linked as https://.../videos/<file>.mp4
+```
+
+Mở trình duyệt vào http://localhost:4000/health. Thấy `{"status":"UP",…}` là worker đã chạy.
+Bấm `Ctrl+C` để dừng.
+
+> Worker lắng nghe trên **mọi card mạng** (`:::4000`, gồm cả IPv4), nên tunnel kết nối được.
+> Không đặt `HOST=127.0.0.1` trong `.env`.
+
+---
+
+## Bước 2: Cài Cloudflare Tunnel
+
+### 2.1 Cài `cloudflared`
+
+Trang tải chính thức:
+https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/
+
+| Hệ điều hành | Cách cài |
+|---|---|
+| Windows | Mở PowerShell: `winget install --id Cloudflare.cloudflared`, rồi **đóng và mở lại** cửa sổ. Hoặc tải file `cloudflared-windows-amd64.msi` ở trang trên và cài như phần mềm thường. |
+| macOS | `brew install cloudflared` |
+| Linux (Ubuntu/Debian) | Tải `cloudflared-linux-amd64.deb` tại https://github.com/cloudflare/cloudflared/releases/latest, rồi `sudo dpkg -i cloudflared-linux-amd64.deb` |
+
+Kiểm tra: `cloudflared --version` in ra số phiên bản là được.
+
+### 2.2 Mở tunnel (cách A: Quick Tunnel, không cần tài khoản)
+
+Worker vẫn đang chạy ở một cửa sổ (bước 1.4). Mở **cửa sổ thứ hai** và chạy:
+
+```bash
+cloudflared tunnel --url http://localhost:4000
+```
+
+Đợi vài giây, tìm khung như sau:
+
+```
++--------------------------------------------------------------------------------------------+
+|  Your quick Tunnel has been created! Visit it at (it may take some time to be reachable):  |
+|  https://ten-ngau-nhien-abc-xyz.trycloudflare.com                                          |
++--------------------------------------------------------------------------------------------+
+```
+
+Dòng `https://….trycloudflare.com` chính là **địa chỉ tunnel**. Copy lại, từ giờ gọi là
+`<TUNNEL>`. Kiểm tra bằng trình duyệt: mở `<TUNNEL>/health`, thấy `{"status":"UP",…}` là thông.
+
+### 2.3 Địa chỉ đổi mỗi lần chạy lại (quan trọng)
+
+Quick Tunnel **đổi địa chỉ mỗi lần chạy lại `cloudflared`**, kể cả khi PC khởi động lại. Mỗi
+lần như vậy phải:
+
+1. lấy địa chỉ mới (khung ở mục 2.2, hoặc dòng `RENDER_SERVICE_URL = …` mà script ở mục 5 in ra);
+2. sửa `PUBLIC_BASE_URL` trong `.env` thành `<TUNNEL mới>/videos` rồi chạy lại worker. Dùng
+   script thì bỏ qua bước này, script tự làm;
+3. sửa `RENDER_SERVICE_URL` trên Render (bước 3).
+
+**Video đã render trước đó sẽ mất link.** Link video được lưu vào DB theo địa chỉ tunnel lúc
+render, nên đổi địa chỉ thì các clip cũ không mở được nữa; phải render lại. Muốn địa chỉ cố
+định thì dùng cách B.
+
+### 2.4 Cách B: tunnel có địa chỉ cố định (khuyên dùng khi demo/beta)
+
+Cần một tên miền đã đưa vào Cloudflare (tài khoản Cloudflare miễn phí; tên miền thì phải có
+sẵn hoặc mua):
+
+```bash
+cloudflared tunnel login                                    # mở trình duyệt, chọn tên miền
+cloudflared tunnel create stemotion-worker                  # tạo tunnel, in ra ID
+cloudflared tunnel route dns stemotion-worker worker.<ten-mien-cua-ban>
+cloudflared tunnel run --url http://localhost:4000 stemotion-worker
+```
+
+Địa chỉ `https://worker.<ten-mien-cua-ban>` **không đổi** sau khi PC khởi động lại, nên chỉ cần
+cấu hình Render một lần, và link video cũ vẫn dùng được. Khi dùng script ở mục 5 với cách B,
+đặt trước `WORKER_PUBLIC_URL=https://worker.<ten-mien-cua-ban>` và tự chạy
+`cloudflared tunnel run …` ở một cửa sổ riêng.
+
+---
+
+## Bước 3: Cấu hình BE trên Render
+
+Tên biến lấy từ code BE (`application-cloud.yml`: `app.integration.render.*`). **Không có biến
+nào tên `WORKER_URL`.**
+
+1. Vào https://dashboard.render.com và chọn service **BE** (`stemotion-be`).
+2. Mở tab **Environment**.
+3. Sửa hoặc thêm 3 biến:
+
+   | Biến | Giá trị |
+   |---|---|
+   | `RENDER_SERVICE_URL` | `<TUNNEL>`, ví dụ `https://ten-ngau-nhien-abc-xyz.trycloudflare.com`. **Không** có `/` ở cuối, **không** thêm `/videos`. |
+   | `RENDER_SERVICE_KEY` | Cùng chuỗi với `RENDER_SERVICE_KEY` trong `.env` của worker. |
+   | `RENDER_CALLBACK_URL` | `https://stemotion-be.onrender.com/api/v1/render/callback`, giống **hệt** `API_CALLBACK_URL` của worker. |
+
+4. Bấm **Save Changes**. Render tự deploy lại BE (khoảng 1–3 phút); đợi trạng thái về **Live**.
+
+---
+
+## Bước 4: Kiểm tra từ đầu đến cuối
+
+### 4.1 Kiểm tra tunnel và key (từ máy bất kỳ)
+
+```bash
+# Không cần key: phải ra {"status":"UP",...}
+curl https://<TUNNEL>/health
+
+# Có key đúng: phải ra 404 {"error":"Job not found"}. 404 là ĐÚNG, nghĩa là key đã được chấp nhận.
+curl -H "X-Api-Key: <RENDER_SERVICE_KEY>" https://<TUNNEL>/render-status/kiem-tra
+
+# Không có key: phải ra 401. Chứng tỏ người lạ không gọi được.
+curl https://<TUNNEL>/render-status/kiem-tra
+```
+
+Trên Windows dùng `curl.exe` thay cho `curl` trong PowerShell.
+
+### 4.2 Render thử từ FE
+
+1. Mở FE (Vercel), đăng nhập bằng tài khoản **Producer**.
+2. Mở một dự án có kịch bản **đã được duyệt**, bấm **Kết xuất**.
+3. Nhìn cửa sổ worker trên PC nhà, phải lần lượt thấy:
+   - `[server] queued job …`: worker đã nhận job từ BE;
+   - `[bundler] 100%`: chỉ có ở job đầu tiên sau khi bật worker, mất khoảng 30–60 giây;
+   - tiến độ phần trăm tăng dần.
+4. Trên FE, thanh tiến độ chạy tới 100%, rồi video chuyển sang **chờ Reviewer duyệt**. Bấm xem
+   video phải phát được; link có dạng `<TUNNEL>/videos/….mp4`.
+
+### 4.3 Khi có lỗi
+
+| Hiện tượng | Nguyên nhân thường gặp |
+|---|---|
+| FE báo không gửi được job; log BE có `Could not reach the render service` | `RENDER_SERVICE_URL` sai/cũ, hoặc worker/tunnel chưa chạy. Mở `<TUNNEL>/health` để thử. |
+| Log BE có lỗi 401 khi gọi worker | `RENDER_SERVICE_KEY` hai bên khác nhau. |
+| Worker trả `Callback URL must match API_CALLBACK_URL` | `API_CALLBACK_URL` (worker) và `RENDER_CALLBACK_URL` (BE) không giống hệt nhau. |
+| Worker render xong nhưng FE mãi không cập nhật; log worker có `[callback] … responded 401/403` | Key sai. Có `could not reach` thì địa chỉ callback sai, hoặc BE đang ngủ (gói free của Render ngủ sau 15 phút không dùng; mở FE một lần để đánh thức). |
+| Video render xong nhưng không phát được trên FE | `PUBLIC_BASE_URL` vẫn là `http://localhost…` hoặc là địa chỉ tunnel cũ. Phải là `<TUNNEL hiện tại>/videos`, bắt đầu bằng `https`. |
+| Video không có tiếng | `USE_TTS=false`. Xem bảng ở bước 1.3. |
+| Không xuất bản được (`An LMS embed requires a public HTTPS video URL`) | Link video không phải HTTPS. Sửa `PUBLIC_BASE_URL` rồi render lại. |
+
+---
+
+## Bước 5: Chạy hằng ngày bằng script (khuyên dùng)
+
+Script làm hết các việc: kiểm tra `.env`, mở tunnel, **tự đặt `PUBLIC_BASE_URL` theo địa chỉ
+tunnel mới**, chạy worker, rồi in ra địa chỉ cần dán vào Render.
+
+- **Windows:** nhấp đúp `scripts\start-home-worker.bat`.
+- **macOS / Linux / Git Bash:** `bash scripts/start-home-worker.sh`
+
+Cửa sổ hiện:
+
+```
+================================================================
+ Worker URL (dán vào Render, service BE, tab Environment):
+
+   RENDER_SERVICE_URL = https://ten-ngau-nhien-abc-xyz.trycloudflare.com
+...
+================================================================
+```
+
+So với `RENDER_SERVICE_URL` trên Render: khác thì sửa theo bước 3. Giữ cửa sổ này mở; đóng
+cửa sổ hoặc bấm `Ctrl+C` là dừng cả worker lẫn tunnel.
+
+### Chạy nền bằng PM2 (tuỳ chọn)
+
+Dùng khi không muốn giữ cửa sổ mở. PM2 giữ một địa chỉ tunnel cho tới khi tắt máy.
+
+```bash
+npm install -g pm2
+# Mở tunnel trước để lấy địa chỉ (xem bằng: pm2 logs stemotion-tunnel)
+pm2 start cloudflared --name stemotion-tunnel -- tunnel --url http://localhost:4000 --no-autoupdate
+# Sửa PUBLIC_BASE_URL trong .env theo địa chỉ vừa có, rồi chạy worker
+pm2 start npm --name stemotion-worker -- start
+pm2 save
+```
+
+- Windows: nếu `pm2 start npm …` báo lỗi, dùng
+  `pm2 start src/server.ts --name stemotion-worker --interpreter node --interpreter-args="--import tsx"`.
+- Xem log: `pm2 logs`. Dừng: `pm2 stop all`.
+
+### Giữ PC không ngủ
+
+Windows: **Settings → System → Power** → *Sleep* = **Never** khi cắm sạc. macOS: **System
+Settings → Battery/Energy** → bật "Prevent automatic sleeping".
+
+---
+
+## 6. Checklist mỗi khi PC khởi động lại
+
+1. Chạy `scripts\start-home-worker.bat` (Windows) hoặc `bash scripts/start-home-worker.sh`.
+2. Copy dòng `RENDER_SERVICE_URL = …` mà script in ra.
+3. Nếu khác giá trị trên Render: sửa `RENDER_SERVICE_URL` (bước 3), **Save**, đợi **Live**.
+4. Mở `<TUNNEL>/health` thấy `UP`.
+5. Báo nhóm: clip render **trước** lần khởi động lại sẽ mất link nếu địa chỉ tunnel đã đổi
+   (cách A); cần render lại clip nào đang chờ duyệt hoặc đã xuất bản.
+
+## Bảo mật
+
+- Các route tốn tài nguyên hoặc lộ thông tin (`/render`, `/render/:jobId`, `/tts-preview`,
+  `/sync-durations`, `/render-status/:jobId`, `/videos/for-script/:scriptId`) đều cần header
+  `X-Api-Key`. Thiếu key trả 401; worker chưa cấu hình key thì trả 503.
+- Công khai, không cần key: `/health` (kiểm tra sống), `/videos/<file>.mp4`, `/audio/…` và
+  `/images/…`. Đây là file mà trình duyệt và trình render phải mở trực tiếp, vì thẻ `<video>`
+  không gửi được header.
+- **Không** đưa `RENDER_SERVICE_KEY` vào FE hay commit lên git. File `.env` đã được git bỏ qua.
+- Ai biết địa chỉ tunnel đều mở được `/health` và các file video. Đừng đăng địa chỉ tunnel
+  công khai.

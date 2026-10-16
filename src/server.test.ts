@@ -76,6 +76,23 @@ test('worker compute route auth and narration failure', {timeout: 20000}, async 
         }
       }
     });
+    await t.test('public routes stay open; status and file listing need the key (tunnel-safe)', async () => {
+      // Health is for uptime checks; finished clips are played by browsers, which cannot send a key.
+      assert.equal((await fetch(`${base}/health`)).status, 200);
+      const missingClip = await fetch(`${base}/videos/not-a-clip.mp4`);
+      assert.equal(missingClip.status, 404, 'videos are served without a key (404 = no such file)');
+      await missingClip.arrayBuffer();
+      for (const url of ['/render-status/some-job', '/videos/for-script/some-script']) {
+        for (const [key, expected] of [[undefined, 401], ['wrong-key', 401]] as const) {
+          const response = await fetch(base + url, {headers: key ? {'X-Api-Key': key} : {}});
+          assert.equal(response.status, expected, `${url} without the right key`);
+          await response.arrayBuffer();
+        }
+        const allowed = await fetch(base + url, {headers: {'X-Api-Key': 'test-worker-key'}});
+        assert.notEqual(allowed.status, 401, `${url} with the key`);
+        await allowed.arrayBuffer();
+      }
+    });
     await t.test('required TTS failure marks the job FAILED before rendering', async () => {
     const response = await fetch(`${base}/render`, {method: 'POST', headers, body: JSON.stringify({
       jobId: 'required-tts-failure', composition: 'FullSTEMVideo', fps: 30, callbackUrl,
@@ -84,7 +101,7 @@ test('worker compute route auth and narration failure', {timeout: 20000}, async 
     assert.equal(response.status, 202);
     let status: any;
     for (let attempt = 0; attempt < 80; attempt++) {
-      status = await (await fetch(`${base}/render-status/required-tts-failure`)).json();
+      status = await (await fetch(`${base}/render-status/required-tts-failure`, {headers})).json();
       if (status.status === 'FAILED') break;
       await new Promise(resolve => setTimeout(resolve, 50));
     }

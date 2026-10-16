@@ -37,8 +37,8 @@ app.get('/health', (_req, res) => {
   });
 });
 
-/** Tra cứu tiến độ render (polling cho Client / FE) */
-app.get('/render-status/:jobId', (req, res) => {
+/** Tra cứu tiến độ render. The API is told by callbacks; this is for operators, so it needs the key. */
+app.get('/render-status/:jobId', requireApiKey, (req, res) => {
   const jobId = req.params.jobId;
   const statusObj = jobStatuses.get(jobId);
   if (!statusObj) {
@@ -47,8 +47,8 @@ app.get('/render-status/:jobId', (req, res) => {
   return res.json(statusObj);
 });
 
-/** Tra cứu video đã render sẵn cho một script: GET /videos/for-script/:scriptId */
-app.get('/videos/for-script/:scriptId', (req, res) => {
+/** Tra cứu video đã render sẵn cho một script: GET /videos/for-script/:scriptId (lists files, so keyed) */
+app.get('/videos/for-script/:scriptId', requireApiKey, (req, res) => {
   const scriptId = req.params.scriptId;
   if (!scriptId) return res.status(400).json({ error: 'Missing scriptId' });
 
@@ -324,12 +324,27 @@ app.delete('/render/:jobId', requireApiKey, async (req, res) => {
   return res.status(removed ? 204 : 404).send();
 });
 
-const server = app.listen(config.port, async () => {
+// Tailwind reads tailwind.config.ts and its content globs from the working
+// directory, so the worker runs from the front-end folder, as the Docker image
+// does. Every other path the service uses is absolute. Without this a worker
+// started from this folder renders clips without their Tailwind styles.
+const frontEndRoot = path.dirname(config.remotionSrcRoot);
+if (fs.existsSync(path.join(frontEndRoot, 'tailwind.config.ts')) && path.resolve(process.cwd()) !== path.resolve(frontEndRoot)) {
+  process.chdir(frontEndRoot);
+}
+
+const onListening = async () => {
   queue = await createQueue();
-  console.log(`[server] STEMotion render service on http://localhost:${config.port}`);
+  const address = server.address();
+  const where = typeof address === 'object' && address ? `${address.address}:${address.port}` : String(address);
+  console.log(`[server] STEMotion render service listening on ${where} (http://localhost:${config.port})`);
   console.log(`[server] compositions from ${config.remotionEntry}`);
   console.log(`[server] output to ${config.outputDir}`);
-});
+  console.log(`[server] finished clips linked as ${config.publicBaseUrl}/<file>.mp4`);
+};
+const server = config.host
+  ? app.listen(config.port, config.host, onListening)
+  : app.listen(config.port, onListening);
 
 const shutdown = async () => {
   console.log('[server] shutting down...');

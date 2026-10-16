@@ -15,6 +15,12 @@ const num = (value: string | undefined, fallback: number) => {
 export const config = {
   port: num(process.env.PORT, 4000),
 
+  /**
+   * Interface to listen on. Unset listens on every interface (IPv4 and IPv6),
+   * so Docker, a LAN client or a Cloudflare tunnel can all reach the worker.
+   */
+  host: process.env.HOST || undefined,
+
   /** Shared secret the API sends as X-Api-Key. Empty rejects compute requests. */
   apiKey: process.env.RENDER_SERVICE_KEY ?? '',
 

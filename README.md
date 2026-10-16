@@ -36,6 +36,11 @@ npm run dev
 
 Kiểm tra: `curl http://localhost:4000/health`
 
+### Chạy trên PC nhà, public qua Cloudflare Tunnel
+
+Xem [docs/HOME_HOSTING.md](docs/HOME_HOSTING.md): cài đặt, mở tunnel, cấu hình BE trên Render
+(`RENDER_SERVICE_URL`), kiểm tra end-to-end, và script `scripts/start-home-worker.*`.
+
 ### Chạy bằng Docker
 
 Dịch vụ đóng gói luôn composition của `STEMotion_FE`, nên ba repo phải nằm cạnh
