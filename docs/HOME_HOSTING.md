@@ -22,6 +22,11 @@ Trình duyệt ──── xem video https://<tunnel>/videos/<file>.mp4 ──�
   modem/router** và không cần IP tĩnh.
 - **Video được phục vụ từ chính PC nhà.** Tắt PC thì video không xem được nữa (xem mục 6).
 
+> **Nên chọn cách nào?** Laptop không bật liên tục thì dùng **cách C (Tailscale Funnel)**:
+> miễn phí, không cần tên miền, địa chỉ **cố định**. Render chỉ cấu hình **một lần**; mỗi lần
+> bật máy chỉ cần chạy script. Cách A (Quick Tunnel) đổi địa chỉ mỗi lần chạy lại, chỉ hợp để
+> thử nhanh.
+
 ## Cần chuẩn bị
 
 | Thứ | Ghi chú |
@@ -178,6 +183,39 @@ cấu hình Render một lần, và link video cũ vẫn dùng được. Khi dù
 đặt trước `WORKER_PUBLIC_URL=https://worker.<ten-mien-cua-ban>` và tự chạy
 `cloudflared tunnel run …` ở một cửa sổ riêng.
 
+### 2.5 Cách C: Tailscale Funnel, địa chỉ cố định, không cần tên miền (khuyên dùng)
+
+1. Cài Tailscale: https://tailscale.com/download (Windows: `winget install --id Tailscale.Tailscale`).
+2. Mở Tailscale, bấm **Log in**, đăng nhập bằng Google hoặc GitHub (gói cá nhân miễn phí).
+3. Mở terminal và chạy:
+
+   ```bash
+   tailscale funnel --bg 4000
+   ```
+
+   Lần đầu lệnh này in ra một đường link `https://login.tailscale.com/f/funnel?...`. Mở link và
+   bấm **Enable** để cho phép Funnel; lệnh sẽ tự chạy tiếp và in ra:
+
+   ```
+   Available on the internet:
+   https://<tên-máy>.<tên-mạng>.ts.net/
+   |-- proxy http://127.0.0.1:4000
+   ```
+
+4. Địa chỉ `https://<tên-máy>.<tên-mạng>.ts.net` là **cố định**. Ghi vào `.env` của worker:
+
+   ```
+   WORKER_PUBLIC_URL=https://<tên-máy>.<tên-mạng>.ts.net
+   PUBLIC_BASE_URL=https://<tên-máy>.<tên-mạng>.ts.net/videos
+   ```
+
+5. Lần đầu bật, DNS công khai có thể mất **tới khoảng 10 phút** mới cập nhật. Trong lúc đó, mở
+   địa chỉ từ máy khác (ví dụ điện thoại tắt Wi-Fi) có thể chưa vào được; đợi rồi thử lại.
+
+`--bg` giữ Funnel chạy nền và **tự bật lại sau khi khởi động máy**. Có `WORKER_PUBLIC_URL`
+trong `.env` thì script ở mục 5 không mở Cloudflare nữa, chỉ kiểm tra Funnel rồi chạy worker.
+Tắt Funnel: `tailscale funnel --https=443 off`.
+
 ---
 
 ## Bước 3: Cấu hình BE trên Render
@@ -243,8 +281,13 @@ Trên Windows dùng `curl.exe` thay cho `curl` trong PowerShell.
 
 ## Bước 5: Chạy hằng ngày bằng script (khuyên dùng)
 
-Script làm hết các việc: kiểm tra `.env`, mở tunnel, **tự đặt `PUBLIC_BASE_URL` theo địa chỉ
-tunnel mới**, chạy worker, rồi in ra địa chỉ cần dán vào Render.
+Script làm hết các việc: kiểm tra `.env`, lo phần địa chỉ công khai, chạy worker, rồi in ra địa
+chỉ cần có trên Render.
+
+- Có `WORKER_PUBLIC_URL` trong `.env` (cách C hoặc cách B): dùng địa chỉ cố định đó. Với địa chỉ
+  `*.ts.net`, script tự bật Funnel nếu đang tắt. **Không phải sửa Render.**
+- Không có: mở Cloudflare Quick Tunnel và **tự đặt `PUBLIC_BASE_URL` theo địa chỉ mới**. Phải sửa
+  Render mỗi lần (cách A).
 
 - **Windows:** nhấp đúp `scripts\start-home-worker.bat`.
 - **macOS / Linux / Git Bash:** `bash scripts/start-home-worker.sh`
@@ -288,6 +331,12 @@ Settings → Battery/Energy** → bật "Prevent automatic sleeping".
 ---
 
 ## 6. Checklist mỗi khi PC khởi động lại
+
+**Dùng cách C (Tailscale Funnel):** chỉ cần chạy `scripts\start-home-worker.bat`
+(hoặc `bash scripts/start-home-worker.sh`), đợi thấy `listening on`. Xong. Render và link video
+cũ vẫn đúng.
+
+**Dùng cách A (Quick Tunnel):**
 
 1. Chạy `scripts\start-home-worker.bat` (Windows) hoặc `bash scripts/start-home-worker.sh`.
 2. Copy dòng `RENDER_SERVICE_URL = …` mà script in ra.
