@@ -27,4 +27,6 @@ export interface RenderCallback {
   stage?: string;
   videoUrl?: string;
   errorMessage?: string;
+  /** Caption/audio sync summary, sent with COMPLETED for pre-publish QA. */
+  captionSync?: import('./captions.js').CaptionSync;
 }

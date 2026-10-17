@@ -110,6 +110,20 @@ export const config = {
     speed: Number(process.env.TTS_SPEED ?? '0') || 0,
   },
 
+  /**
+   * Whisper forced alignment for word-timed captions (ai-service
+   * /transcribe/align, or the API's /api/v1/ai/internal/transcribe/align).
+   * Empty URL or key turns captions off; a render never fails because of them.
+   */
+  alignment: {
+    url: process.env.ALIGNMENT_URL ?? '',
+    /** X-AI-Api-Key for ai-service directly, X-AI-Alignment-Key through the API. */
+    header: process.env.ALIGNMENT_HEADER || 'X-AI-Api-Key',
+    key: process.env.ALIGNMENT_KEY ?? '',
+    language: process.env.ALIGNMENT_LANGUAGE || 'vi',
+    timeoutMs: num(process.env.ALIGNMENT_TIMEOUT_MS, 120_000),
+  },
+
   /** Fallback when the API does not send its own callback URL. */
   defaultCallbackUrl:
     process.env.API_CALLBACK_URL ?? 'http://localhost:8080/api/v1/render/callback',

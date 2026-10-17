@@ -7,6 +7,7 @@ import { createProgressReporter, postCallback } from './callback.js';
 import { config } from './config.js';
 import { storeVideo } from './storage.js';
 import { synthesizeNarration } from './tts.js';
+import { alignCaptions, alignmentConfigured, captionsUnavailable, type CaptionSync } from './captions.js';
 import type { RenderRequest } from './types.js';
 import { jobStatuses } from './server.js';
 
@@ -72,6 +73,19 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
       (inputProps.script as any).totalDurationSeconds = Math.round(
         scenes.reduce((sum: number, s: any) => sum + (s.durationInFrames || 150), 0) / (fps || 30)
       );
+    }
+  }
+
+  // Word-timed captions from Whisper, aligned to each scene's narration audio.
+  let captionSync: CaptionSync | undefined;
+  if (narration?.segments.length) {
+    if (alignmentConfigured()) {
+      jobStatuses.set(jobId, { jobId, status: 'PROCESSING', progress: 7, stage: 'Đang căn phụ đề theo giọng đọc (Whisper)...' });
+      await postCallback(callbackUrl, { jobId, status: 'PROCESSING', progress: 7, stage: 'Đang căn phụ đề theo giọng đọc (Whisper)...' });
+      captionSync = await alignCaptions(scenes, narration.segments, fps || 30);
+      console.log(`[captions] job ${jobId}: ${captionSync.status} (${captionSync.scenes.filter((s) => s.status === 'ALIGNED').length}/${captionSync.scenes.length} scenes)`);
+    } else {
+      captionSync = captionsUnavailable(scenes, fps || 30);
     }
   }
 
@@ -161,6 +175,7 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
     progress: 100,
     stage: 'Hoàn tất',
     videoUrl: stored.url,
+    captionSync,
   });
 
   console.log(`[render] job ${jobId} finished -> ${stored.storage}: ${stored.url}`);
