@@ -330,6 +330,37 @@ Settings → Battery/Energy** → bật "Prevent automatic sleeping".
 
 ---
 
+## Chạy thêm ai-service (OpenAI) trên cùng PC (tuỳ chọn)
+
+BE dùng `ai-service` (FastAPI, thư mục `STEMotion_BE/services/ai`) khi `AI_SERVICE_MODE=remote`.
+Có thể chạy nó trên chính PC này và public qua cổng Funnel **8443** (cổng 443 đã dành cho worker):
+
+1. Tạo `STEMotion_BE/services/ai/.env` (không commit):
+
+   ```
+   AI_PROVIDER=openai
+   OPENAI_API_KEY=<key OpenAI>
+   OPENAI_MODEL_DRAFT=gpt-4.1
+   OPENAI_MODEL_LIGHT=gpt-4o-mini
+   AI_SERVICE_SHARED_KEY=<chuỗi bí mật ngẫu nhiên, giống trên Render>
+   AI_MONTHLY_BUDGET_USD=5
+   WHISPER_STARTUP_MODE=optional
+   ```
+
+   Thêm `AI_SERVICE_SHARED_KEY` (cùng giá trị) và `WHISPER_STARTUP_MODE=optional` vào
+   `STEMotion_BE/.env`, vì docker compose lấy hai biến này từ đó.
+2. Từ `STEMotion_BE`: `docker compose up -d --no-deps ai-service`, rồi
+   `docker update --restart unless-stopped stemotion_be-ai-service-1` để container tự chạy lại cùng Docker.
+3. Public: `tailscale funnel --bg --https=8443 8000`. Kiểm tra `https://<tên-máy>.<tên-mạng>.ts.net:8443/health`.
+   Không chạy `tailscale funnel 8000` (không có `--https=8443`), vì lệnh đó chiếm cổng 443 của worker.
+4. Trong `.env` của worker: `AI_SERVICE_CONTAINER=stemotion_be-ai-service-1`. Từ đó script ở mục 5 tự
+   mở Docker Desktop, chạy container, bật Funnel 8443 và in ra `AI_SERVICE_URL`.
+5. Trên Render (service BE): `AI_SERVICE_MODE=remote`, `AI_SERVICE_URL=https://<tên-máy>.<tên-mạng>.ts.net:8443`,
+   `AI_SERVICE_SHARED_KEY=<cùng chuỗi bí mật>`.
+
+Không có Whisper weights thì `ai-service` vẫn chạy (`WHISPER_STARTUP_MODE=optional`), chỉ phần căn phụ đề
+bằng Whisper chưa dùng được và `/ready` trả 503. Laptop tắt thì các tính năng AI trên web cũng ngừng.
+
 ## 6. Checklist mỗi khi PC khởi động lại
 
 **Dùng cách C (Tailscale Funnel):** chỉ cần chạy `scripts\start-home-worker.bat`

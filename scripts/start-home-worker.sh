@@ -63,6 +63,30 @@ else
   [ -n "$URL" ] || fail "không lấy được địa chỉ tunnel sau 60 giây. Xem $LOG"
 fi
 
+# Optional: the backend's ai-service runs on this PC too (Docker), on Funnel port AI_FUNNEL_PORT.
+AI_URL=""
+AI_CONTAINER="$(value AI_SERVICE_CONTAINER)"
+if [ -n "$AI_CONTAINER" ]; then
+  AI_FUNNEL_PORT="$(value AI_FUNNEL_PORT)"; AI_FUNNEL_PORT="${AI_FUNNEL_PORT:-8443}"
+  AI_LOCAL_PORT="$(value AI_LOCAL_PORT)"; AI_LOCAL_PORT="${AI_LOCAL_PORT:-8000}"
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "Bỏ qua ai-service: máy chưa cài Docker."
+  elif ! docker start "$AI_CONTAINER" >/dev/null 2>&1; then
+    echo "Không chạy được container $AI_CONTAINER (Docker chưa mở hoặc chưa tạo container)."
+  else
+    case "$URL" in
+      *.ts.net)
+        TS="$(command -v tailscale || true)"
+        [ -z "$TS" ] && [ -x "/c/Program Files/Tailscale/tailscale.exe" ] && TS="/c/Program Files/Tailscale/tailscale.exe"
+        if [ -n "$TS" ]; then
+          "$TS" funnel status 2>&1 | grep -q ":${AI_FUNNEL_PORT}" || "$TS" funnel --bg "--https=${AI_FUNNEL_PORT}" "$AI_LOCAL_PORT"
+          AI_URL="${URL}:${AI_FUNNEL_PORT}"
+        fi
+        ;;
+    esac
+  fi
+fi
+
 export PUBLIC_BASE_URL="${URL}/videos"
 
 cat <<EOF
@@ -73,6 +97,7 @@ cat <<EOF
    RENDER_SERVICE_URL = ${URL}
 
  Video sẽ có link dạng ${URL}/videos/<tên file>.mp4
+$( [ -n "$AI_URL" ] && echo "   AI_SERVICE_URL     = ${AI_URL}" )
 $( [ -n "$FIXED_URL" ] && echo " Địa chỉ cố định: Render đã đúng thì không cần sửa gì." || printf ' Quick tunnel đổi địa chỉ mỗi lần chạy lại: nhớ sửa lại
  RENDER_SERVICE_URL trên Render cho khớp.' )
  Dừng worker: Ctrl+C

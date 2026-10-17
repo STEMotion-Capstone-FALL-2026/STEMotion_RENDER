@@ -72,6 +72,36 @@ try {
         if (-not $url) { Fail "không lấy được địa chỉ tunnel sau 60 giây. Xem $log" }
     }
 
+    # Optional: the backend's ai-service runs on this PC too (Docker), on Funnel port AI_FUNNEL_PORT.
+    $aiContainer = EnvValue 'AI_SERVICE_CONTAINER'
+    $aiUrl = $null
+    if ($aiContainer) {
+        $aiFunnelPort = EnvValue 'AI_FUNNEL_PORT'; if (-not $aiFunnelPort) { $aiFunnelPort = '8443' }
+        $aiLocalPort = EnvValue 'AI_LOCAL_PORT'; if (-not $aiLocalPort) { $aiLocalPort = '8000' }
+        if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+            Write-Host 'Bỏ qua ai-service: máy chưa cài Docker.' -ForegroundColor Yellow
+        } else {
+            docker info *> $null
+            if ($LASTEXITCODE -ne 0 -and (Test-Path "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe")) {
+                Write-Host 'Đang mở Docker Desktop cho ai-service...'
+                Start-Process "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe"
+                for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; docker info *> $null; if ($LASTEXITCODE -eq 0) { break } }
+            }
+            docker start $aiContainer *> $null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "Không chạy được container $aiContainer (Docker chưa sẵn sàng hoặc chưa tạo container)." -ForegroundColor Yellow
+            } elseif ($url -like '*.ts.net') {
+                $ts = Get-Command tailscale -ErrorAction SilentlyContinue
+                if (-not $ts -and (Test-Path "$env:ProgramFiles\Tailscale	ailscale.exe")) { $ts = Get-Command "$env:ProgramFiles\Tailscale	ailscale.exe" }
+                if ($ts) {
+                    $status = (& $ts.Source funnel status 2>&1) -join "`n"
+                    if ($status -notmatch ":$aiFunnelPort") { & $ts.Source funnel --bg "--https=$aiFunnelPort" $aiLocalPort | Out-Host }
+                    $aiUrl = "${url}:$aiFunnelPort"
+                }
+            }
+        }
+    }
+
     $env:PUBLIC_BASE_URL = "$url/videos"
     Write-Host ''
     Write-Host '================================================================' -ForegroundColor Green
@@ -80,6 +110,7 @@ try {
     Write-Host "   RENDER_SERVICE_URL = $url" -ForegroundColor Yellow
     Write-Host ''
     Write-Host " Video sẽ có link dạng $url/videos/<tên file>.mp4"
+    if ($aiUrl) { Write-Host "   AI_SERVICE_URL     = $aiUrl" -ForegroundColor Yellow }
     if ($fixedUrl) {
         Write-Host ' Địa chỉ cố định: Render đã đúng thì không cần sửa gì.'
     } else {
