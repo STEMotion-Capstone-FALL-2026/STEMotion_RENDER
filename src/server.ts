@@ -9,6 +9,7 @@ import { createQueue, type RenderQueue } from './queue.js';
 import type { RenderRequest } from './types.js';
 import { synthesizeWithFreeGoogle, synthesizeSingleText } from './tts.js';
 import getMP3Duration from 'get-mp3-duration';
+import { alignCaptions, alignmentConfigured, type CaptionSync } from './captions.js';
 
 const app = express();
 app.use(cors());
@@ -232,6 +233,7 @@ app.post('/sync-durations', requireApiKey, async (req, res) => {
     const cacheDir = path.join(config.outputDir, 'audio', 'cache');
     fs.mkdirSync(cacheDir, { recursive: true });
     const voiceKey = 'unified_vi_v3';
+    const segments: { sceneId: string; audioPath: string; durationSec: number }[] = [];
 
     for (const sc of script.scenes) {
       if (sc.narration && sc.narration.trim()) {
@@ -248,6 +250,7 @@ app.post('/sync-durations', requireApiKey, async (req, res) => {
             const speechSec = durationMs > 0 ? durationMs / 1000 : text.split(/\s+/).length / 2.5;
             const targetSec = Math.max(2.5, speechSec + 0.6);
             sc.durationInFrames = Math.round(targetSec * fps);
+            if (durationMs > 0) segments.push({ sceneId: sc.id, audioPath: cachedFilePath, durationSec: speechSec });
           }
         } catch {
           const words = sc.narration.trim().split(/\s+/).length;
@@ -257,10 +260,16 @@ app.post('/sync-durations', requireApiKey, async (req, res) => {
       }
     }
 
+    // Word timings for the studio's caption preview; the render aligns its own audio again.
+    let captionSync: CaptionSync | null = null;
+    if (alignmentConfigured() && segments.length > 0) {
+      captionSync = await alignCaptions(script.scenes, segments, fps);
+    }
+
     const totalFrames = script.scenes.reduce((sum: number, s: any) => sum + (s.durationInFrames || 150), 0);
     script.totalDurationSeconds = Math.round(totalFrames / fps);
 
-    return res.json({ script, success: true });
+    return res.json({ script, captionSync, success: true });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Sync Error' });
   }
