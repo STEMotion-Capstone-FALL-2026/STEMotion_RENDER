@@ -361,6 +361,24 @@ Có thể chạy nó trên chính PC này và public qua cổng Funnel **8443** 
 Không có Whisper weights thì `ai-service` vẫn chạy (`WHISPER_STARTUP_MODE=optional`), chỉ phần căn phụ đề
 bằng Whisper chưa dùng được và `/ready` trả 503. Laptop tắt thì các tính năng AI trên web cũng ngừng.
 
+## Chạy cả render và ai-service bằng Docker (không cần chạy worker native)
+
+Dùng khi muốn một chỗ bật/tắt cho cả hai. File `STEMotion_BE/docker-compose.home.yml` chồng lên `docker-compose.yml`:
+
+- render đọc cấu hình từ **`STEMotion_RENDER/.env`** (link Funnel, key của BE đang deploy, TTS, Whisper), gọi ai-service bằng tên `ai-service:8000`;
+- video ghi vào thư mục **`STEMotion_RENDER/output` của máy** (cùng thư mục với worker native), nên link video cũ vẫn mở được;
+- không cần `minio` (`USE_MINIO=false`) và không cần container `backend` (BE chạy trên Render).
+
+```bash
+cd STEMotion_BE
+docker compose -f docker-compose.yml -f docker-compose.home.yml up -d --build ai-service render
+```
+
+- Chỉ chạy **một** trong hai: container render **hoặc** `npm start` native (cùng cổng 4000).
+- Đổi code worker hoặc template FE → chạy lại lệnh trên (có `--build`).
+- Kiểm tra: `https://<máy>.ts.net/health` (render) và `https://<máy>.ts.net:8443/health` (ai-service) đều trả `UP`.
+- Chỉ dùng `docker-compose.yml` một mình là chế độ chạy thử toàn bộ ở local (link video `localhost`, không TTS) — **không** dùng cho web đang deploy.
+
 ## 6. Checklist mỗi khi PC khởi động lại
 
 **Dùng cách C (Tailscale Funnel):** chỉ cần chạy `scripts\start-home-worker.bat`
