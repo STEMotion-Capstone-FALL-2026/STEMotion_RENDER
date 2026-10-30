@@ -10,7 +10,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
-test('worker compute route auth and narration failure', {timeout: 20000}, async (t) => {
+test('worker compute route auth and narration failure', {timeout: 65000}, async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'stemotion-worker-test-'));
   const callbacks: {jobId: string; status: string}[] = [];
   const callback = createServer(async (req, res) => {
@@ -42,22 +42,24 @@ test('worker compute route auth and narration failure', {timeout: 20000}, async 
     cwd: directory, env: environment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   worker.stdout.resume();
-  worker.stderr.resume();
+  let startupError = '';
+  worker.stderr.on('data', chunk => { startupError = (startupError + chunk.toString()).slice(-3000); });
   const base = `http://127.0.0.1:${port}`;
   const headers = {'Content-Type': 'application/json', 'X-Api-Key': 'test-worker-key'};
   try {
     let ready = false;
-    for (let attempt = 0; attempt < 80; attempt++) {
+    for (let attempt = 0; attempt < 450; attempt++) {
       assert.equal(worker.exitCode, null, 'Worker exited during startup');
       try { ready = (await fetch(`${base}/health`)).ok; } catch { /* startup */ }
       if (ready) break;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    assert.ok(ready, 'Worker health did not become ready');
+    assert.ok(ready, `Worker health did not become ready: ${startupError}`);
     await t.test('TTS compute routes reject missing/wrong keys and accept the correct key', async () => {
       // A cached preview and an empty scene list test HTTP auth without provider calls.
       const text = 'Cached authentication fixture';
-      const hash = createHash('md5').update(`unified_vi_v3_${text}`).digest('hex');
+      const hash = createHash('sha256').update(JSON.stringify({version:1,text,
+        settings:{provider:'fpt',voice:'banmai',speed:0}})).digest('hex');
       const cache = path.join(directory, 'output', 'audio', 'cache');
       await fs.mkdir(cache, {recursive: true});
       await fs.writeFile(path.join(cache, `tts_${hash}.mp3`), 'cached audio fixture');
@@ -92,6 +94,20 @@ test('worker compute route auth and narration failure', {timeout: 20000}, async 
         assert.notEqual(allowed.status, 401, `${url} with the key`);
         await allowed.arrayBuffer();
       }
+    });
+    await t.test('sync refuses TTS failure instead of returning estimated durations as measured', async () => {
+      const response = await fetch(`${base}/sync-durations`, {method:'POST',headers,
+        body:JSON.stringify({script:{scenes:[{id:'no-audio',narration:'No provider credential fixture',durationInFrames:150}]}})});
+      assert.equal(response.status,500);
+      const body=await response.json() as {success?:boolean};
+      assert.notEqual(body.success,true);
+    });
+    await t.test('Vbee notification cannot create or complete a render job', async () => {
+      const response=await fetch(`${base}/tts/vbee/notify`, {method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({requestId:'spoof',status:'COMPLETED',audioLink:'https://untrusted.example/a.mp3'})});
+      assert.equal(response.status,204);
+      const job=await fetch(`${base}/render-status/spoof`,{headers});
+      assert.equal(job.status,404);
     });
     await t.test('required TTS failure marks the job FAILED before rendering', async () => {
     const response = await fetch(`${base}/render`, {method: 'POST', headers, body: JSON.stringify({

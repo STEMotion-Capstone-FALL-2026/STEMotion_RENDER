@@ -1,11 +1,21 @@
 import {synthesizeGoogleCloud} from './googleCloudNarration.js';
 import {synthesizeFpt} from './fptNarration.js';
+import {synthesizeVbee} from './vbeeNarration.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as googleTTS from 'google-tts-api';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import getMP3Duration from 'get-mp3-duration';
 import { config } from './config.js';
+import {createHash} from 'node:crypto';
+
+/** Cache identity includes provider/voice/settings, so switching TTS never serves old audio. */
+export function narrationCacheKey(text: string): string {
+  const settings = config.tts.provider === 'vbee'
+    ? {provider:'vbee', app:config.vbee.appId, voice:config.vbee.voice, speed:config.vbee.speed}
+    : {provider:config.tts.provider, voice:config.tts.voice, speed:config.tts.speed};
+  return createHash('sha256').update(JSON.stringify({version:1, text:text.trim(), settings})).digest('hex');
+}
 
 export interface NarrationTrack {
   /** Local path of the generated audio, or null when TTS is off. */
@@ -17,7 +27,7 @@ export interface NarrationTrack {
     durationSec: number;
     dataUrl?: string;
   }[];
-  provider: 'fpt' | 'google' | 'google-free' | 'edge-neural' | 'none';
+  provider: 'fpt' | 'google' | 'google-free' | 'edge-neural' | 'vbee' | 'none';
 }
 
 export interface NarrationInput {
@@ -26,7 +36,7 @@ export interface NarrationInput {
 }
 
 export function narrationOptions(ttsVoice?: string) {
-  if (ttsVoice != null && !/^[A-Za-z][A-Za-z0-9-]{1,80}$/.test(ttsVoice)) throw new Error('Invalid TTS voice');
+  if (ttsVoice != null && !/^[A-Za-z][A-Za-z0-9_-]{1,127}$/.test(ttsVoice)) throw new Error('Invalid TTS voice');
   return {...config.tts, voice: ttsVoice ?? config.tts.voice};
 }
 const synthesizeWithFpt = (text: string, outPath: string, ttsVoice?: string): Promise<number> => synthesizeFpt(text, outPath, narrationOptions(ttsVoice));
@@ -104,12 +114,14 @@ export const synthesizeWithFreeGoogle = async (text: string, outPath: string): P
 };
 
 export interface NarrationProviders {
+  vbee?: (text: string, outPath: string, voice?: string) => Promise<number | null>;
   fpt: (text: string, outPath: string, voice?: string) => Promise<number | null>;
   gcloud: (text: string, outPath: string, voice?: string) => Promise<number | null>;
   free: (text: string, outPath: string) => Promise<number | null>;
 }
 
 const defaultProviders: NarrationProviders = {
+  vbee: (text, outPath, voice) => synthesizeVbee(text, outPath, {...config.vbee, voice: voice ?? config.vbee.voice}),
   fpt: synthesizeWithFpt,
   gcloud: synthesizeWithGoogleCloud,
   free: synthesizeWithFreeGoogle,
@@ -123,13 +135,18 @@ export const synthesizeSingleText = async (
   providers: NarrationProviders = defaultProviders
 ): Promise<{ durationSec: number | null; provider: NarrationTrack['provider'] }> => {
   switch (String(config.tts.provider)) {
+    case 'vbee':
+      if (!providers.vbee) throw new Error('Vbee TTS adapter is unavailable');
+      return {durationSec: await providers.vbee(text, outPath, ttsVoice), provider: 'vbee'};
     case 'fpt':
       return { durationSec: await providers.fpt(text, outPath, ttsVoice), provider: 'fpt' };
     case 'gcloud':
     case 'google': // Keep the existing Google Cloud configuration compatible.
       return { durationSec: await providers.gcloud(text, outPath, ttsVoice), provider: 'google' };
-    default:
+    case 'free':
       return { durationSec: await providers.free(text, outPath), provider: 'google-free' };
+    default:
+      throw new Error('Unsupported TTS provider; no implicit free fallback');
   }
 };
 

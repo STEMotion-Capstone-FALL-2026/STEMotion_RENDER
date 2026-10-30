@@ -7,12 +7,17 @@ import cors from 'cors';
 import { config } from './config.js';
 import { createQueue, type RenderQueue } from './queue.js';
 import type { RenderRequest } from './types.js';
-import { synthesizeWithFreeGoogle, synthesizeSingleText } from './tts.js';
+import { synthesizeWithFreeGoogle, synthesizeSingleText, narrationCacheKey } from './tts.js';
+import {measureAudio} from './fptNarration.js';
 import getMP3Duration from 'get-mp3-duration';
 import { alignCaptions, alignmentConfigured, type CaptionSync } from './captions.js';
 
 const app = express();
 app.use(cors());
+
+// Vbee requires a public webhook. Notifications are acknowledgements only;
+// the authenticated GET request in vbeeNarration is the sole source of synthesis results.
+app.post('/tts/vbee/notify', express.json({limit:'4kb'}), (_req, res) => res.status(204).end());
 app.use(express.json({ limit: '50mb' }));
 
 let queue: RenderQueue;
@@ -161,8 +166,7 @@ app.get('/tts-preview', requireApiKey, async (req, res) => {
     const cacheDir = path.join(config.outputDir, 'audio', 'cache');
     fs.mkdirSync(cacheDir, { recursive: true });
 
-    const voiceKey = 'unified_vi_v3';
-    const hash = crypto.createHash('md5').update(`${voiceKey}_${text}`).digest('hex');
+    const hash = narrationCacheKey(text);
     const cachedFilePath = path.join(cacheDir, `tts_${hash}.mp3`);
 
     if (!fs.existsSync(cachedFilePath)) {
@@ -232,31 +236,25 @@ app.post('/sync-durations', requireApiKey, async (req, res) => {
 
     const cacheDir = path.join(config.outputDir, 'audio', 'cache');
     fs.mkdirSync(cacheDir, { recursive: true });
-    const voiceKey = 'unified_vi_v3';
     const segments: { sceneId: string; audioPath: string; durationSec: number }[] = [];
 
     for (const sc of script.scenes) {
       if (sc.narration && sc.narration.trim()) {
-        try {
           const text = sc.narration.trim();
-          const hash = crypto.createHash('md5').update(`${voiceKey}_${text}`).digest('hex');
+          const hash = narrationCacheKey(text);
           const cachedFilePath = path.join(cacheDir, `tts_${hash}.mp3`);
           if (!fs.existsSync(cachedFilePath)) {
-            await synthesizeSingleText(text, cachedFilePath);
+            const audio = await synthesizeSingleText(text, cachedFilePath);
+            if (audio.durationSec == null) throw new Error('TTS did not produce measured audio');
           }
           if (fs.existsSync(cachedFilePath)) {
-            const buf = fs.readFileSync(cachedFilePath);
-            const durationMs = getMP3Duration(buf);
-            const speechSec = durationMs > 0 ? durationMs / 1000 : text.split(/\s+/).length / 2.5;
+            const speechSec = await measureAudio(cachedFilePath);
             const targetSec = Math.max(2.5, speechSec + 0.6);
             sc.durationInFrames = Math.round(targetSec * fps);
-            if (durationMs > 0) segments.push({ sceneId: sc.id, audioPath: cachedFilePath, durationSec: speechSec });
+            segments.push({ sceneId: sc.id, audioPath: cachedFilePath, durationSec: speechSec });
+          } else {
+            throw new Error('TTS did not produce an audio file');
           }
-        } catch {
-          const words = sc.narration.trim().split(/\s+/).length;
-          const estSec = Math.max(2.5, Math.ceil(words / 2.3) + 0.6);
-          sc.durationInFrames = Math.round(estSec * fps);
-        }
       }
     }
 

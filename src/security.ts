@@ -26,6 +26,6 @@ export function validateRenderEnvelope(body: any, callbackUrl: string): string |
   if ((body.fps ?? 30) !== 30) return 'Output FPS must be 30';
   if ((body.width ?? 1920) !== 1920 || (body.height ?? 1080) !== 1080) return 'Output must be 1920x1080';
   if (body.inputProps.script.fps != null && body.inputProps.script.fps !== 30) return 'Script frames must use 30 FPS';
-  if (body.ttsVoice != null && (typeof body.ttsVoice !== 'string' || !/^[A-Za-z][A-Za-z0-9-]{1,80}$/.test(body.ttsVoice))) return 'Invalid TTS voice';
+  if (body.ttsVoice != null && (typeof body.ttsVoice !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{1,127}$/.test(body.ttsVoice))) return 'Invalid TTS voice';
   return null;
 }

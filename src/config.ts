@@ -102,12 +102,24 @@ export const config = {
    */
   tts: {
     enabled: (process.env.USE_TTS ?? 'false').toLowerCase() === 'true',
-    /** 'fpt' (FPT.AI, Vietnamese voices) or 'google' (Cloud TTS). */
-    provider: (process.env.TTS_PROVIDER ?? 'fpt') as 'fpt' | 'google',
+    /** Explicit provider; unknown names fail instead of falling back to free TTS. */
+    provider: (process.env.TTS_PROVIDER ?? 'fpt') as 'fpt' | 'google' | 'vbee',
     apiKey: process.env.TTS_API_KEY ?? '',
     /** FPT voice id (banmai, lannhi, leminh...) or a Google voice name. */
     voice: process.env.TTS_VOICE ?? 'banmai',
     speed: Number(process.env.TTS_SPEED ?? '0') || 0,
+  },
+
+  vbee: {
+    appId: process.env.VBEE_APP_ID ?? '',
+    accessToken: process.env.VBEE_ACCESS_TOKEN ?? '',
+    voice: process.env.VBEE_VOICE_CODE ?? '',
+    speed: num(process.env.VBEE_SPEED, 1),
+    webhookUrl: process.env.VBEE_WEBHOOK_URL ?? '',
+    paidRequestsEnabled: process.env.VBEE_PAID_REQUESTS_ENABLED === 'true',
+    cacheDir: process.env.VBEE_CACHE_DIR || path.join(repoRoot, 'STEMotion_RENDER', 'output', 'tts-cache'),
+    audioHosts: (process.env.VBEE_AUDIO_HOSTS ?? 'vbee.vn,api.vbee.vn,vbee.s3.ap-southeast-1.amazonaws.com')
+      .split(',').map(host => host.trim()).filter(Boolean),
   },
 
   /**
