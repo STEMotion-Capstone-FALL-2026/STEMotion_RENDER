@@ -4,13 +4,15 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { apiKeyGuard, validateRenderEnvelope } from './security.js';
 import cors from 'cors';
-import { config } from './config.js';
+import { config, validateTtsProvider } from './config.js';
 import { createQueue, type RenderQueue } from './queue.js';
 import type { RenderRequest } from './types.js';
-import { synthesizeWithFreeGoogle, synthesizeSingleText, narrationCacheKey } from './tts.js';
+import { synthesizeSingleText, narrationCacheKey } from './tts.js';
 import {measureAudio} from './fptNarration.js';
 import getMP3Duration from 'get-mp3-duration';
 import { alignCaptions, alignmentConfigured, type CaptionSync } from './captions.js';
+
+validateTtsProvider(config.tts.provider);
 
 const app = express();
 app.use(cors());

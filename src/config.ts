@@ -7,6 +7,13 @@ dotenv.config();
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
 
+export function validateTtsProvider(provider: string = config.tts?.provider ?? process.env.TTS_PROVIDER ?? 'fpt'): void {
+  const p = String(provider).trim().toLowerCase();
+  if (p === 'free') {
+    throw new Error('free provider removed, use fpt|google|vbee|none');
+  }
+}
+
 const num = (value: string | undefined, fallback: number) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;

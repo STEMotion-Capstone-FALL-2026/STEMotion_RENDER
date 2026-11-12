@@ -138,3 +138,26 @@ test('worker compute route auth and narration failure', {timeout: 65000}, async 
     await fs.rm(directory, {recursive: true, force: true});
   }
 });
+
+
+test('worker fails fast on startup when TTS_PROVIDER=free', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'stemotion-worker-free-'));
+  const environment: NodeJS.ProcessEnv = {};
+  for (const key of ['PATH', 'Path', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'COMSPEC', 'PATHEXT']) {
+    if (process.env[key]) environment[key] = process.env[key];
+  }
+  Object.assign(environment, {
+    PORT: '0', RENDER_SERVICE_KEY: 'test-key',
+    TTS_PROVIDER: 'free',
+  });
+  const worker = spawn(process.execPath, ['--import', import.meta.resolve('tsx'),
+    fileURLToPath(new URL('./server.ts', import.meta.url))], {
+    cwd: directory, env: environment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  worker.stderr.on('data', chunk => { stderr += chunk.toString(); });
+  const [code] = await once(worker, 'exit');
+  assert.notEqual(code, 0, 'Worker should exit with failure');
+  assert.match(stderr, /free provider removed, use fpt\|google\|vbee\|none/);
+  await fs.rm(directory, {recursive: true, force: true});
+});

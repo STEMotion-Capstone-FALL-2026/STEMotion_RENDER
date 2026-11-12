@@ -112,7 +112,7 @@ test('dispatcher selects Vbee without falling back and rejects unknown providers
   try {
     config.tts.provider='vbee';
     const fail=async()=>{assert.fail('fallback provider called');};
-    const result=await synthesizeSingleText('hello','unused','hn_voice',{fpt:fail,gcloud:fail,free:fail,vbee:async()=>2});
+    const result=await synthesizeSingleText('hello','unused','hn_voice',{fpt:fail,gcloud:fail,vbee:async()=>2});
     assert.deepEqual(result,{durationSec:2,provider:'vbee'});
     Object.assign(config.tts,{provider:'misspelled'});
     await assert.rejects(synthesizeSingleText('hello','unused'),/Unsupported/);

@@ -3,7 +3,7 @@ import {synthesizeFpt} from './fptNarration.js';
 import {synthesizeVbee} from './vbeeNarration.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import * as googleTTS from 'google-tts-api';
+
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import getMP3Duration from 'get-mp3-duration';
 import { config } from './config.js';
@@ -27,7 +27,7 @@ export interface NarrationTrack {
     durationSec: number;
     dataUrl?: string;
   }[];
-  provider: 'fpt' | 'google' | 'google-free' | 'edge-neural' | 'vbee' | 'none';
+  provider: 'fpt' | 'google' | 'edge-neural' | 'vbee' | 'none';
 }
 
 export interface NarrationInput {
@@ -94,37 +94,19 @@ export const synthesizeWithEdgeTts = (text: string, outPath: string): Promise<nu
   return task;
 };
 
-/** Free Google TTS (via google-tts-api, no API key required) */
-export const synthesizeWithFreeGoogle = async (text: string, outPath: string): Promise<number | null> => {
-  try {
-    const results = await googleTTS.getAllAudioBase64(text, {
-      lang: 'vi',
-      slow: false,
-      host: 'https://translate.google.com',
-      timeout: 10000,
-    });
-    const buffer = Buffer.concat(results.map(r => Buffer.from(r.base64, 'base64')));
-    fs.writeFileSync(outPath, buffer);
-    const durationMs = getMP3Duration(buffer);
-    return Number.isFinite(durationMs) && durationMs > 0 ? durationMs / 1000 : null;
-  } catch (error) {
-    console.warn('[tts] Free Google TTS failed:', error);
-    return null;
-  }
-};
 
 export interface NarrationProviders {
   vbee?: (text: string, outPath: string, voice?: string) => Promise<number | null>;
   fpt: (text: string, outPath: string, voice?: string) => Promise<number | null>;
   gcloud: (text: string, outPath: string, voice?: string) => Promise<number | null>;
-  free: (text: string, outPath: string) => Promise<number | null>;
+
 }
 
 const defaultProviders: NarrationProviders = {
   vbee: (text, outPath, voice) => synthesizeVbee(text, outPath, {...config.vbee, voice: voice ?? config.vbee.voice}),
   fpt: synthesizeWithFpt,
   gcloud: synthesizeWithGoogleCloud,
-  free: synthesizeWithFreeGoogle,
+
 };
 
 /** Uses the configured provider; provider errors never silently switch voices. */
@@ -144,7 +126,8 @@ export const synthesizeSingleText = async (
     case 'google': // Keep the existing Google Cloud configuration compatible.
       return { durationSec: await providers.gcloud(text, outPath, ttsVoice), provider: 'google' };
     case 'free':
-      return { durationSec: await providers.free(text, outPath), provider: 'google-free' };
+
+      throw new Error('free provider removed, use fpt|google|vbee|none');
     default:
       throw new Error('Unsupported TTS provider; no implicit free fallback');
   }
