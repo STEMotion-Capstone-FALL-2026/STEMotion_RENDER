@@ -92,7 +92,7 @@ Mở `.env` bằng Notepad hoặc VS Code và điền:
 | `API_CALLBACK_URL` | **Bắt buộc** | `https://stemotion-be.onrender.com/api/v1/render/callback`, tức địa chỉ BE thật + `/api/v1/render/callback`. Phải giống **hệt** `RENDER_CALLBACK_URL` của BE, nếu không worker từ chối job. |
 | `PUBLIC_BASE_URL` | **Bắt buộc** khi chạy tay | `https://<địa chỉ tunnel>/videos`, lấy ở bước 2. Dùng script ở mục 5 thì script tự điền, không cần sửa tay. |
 | `PORT` | Không | Mặc định `4000`. |
-| `USE_TTS`, `TTS_PROVIDER`, `TTS_API_KEY` | Không | Giọng đọc. `USE_TTS=false` thì video **không có tiếng**. Muốn có giọng miễn phí: `USE_TTS=true`, `TTS_PROVIDER=free`. Giọng FPT.AI: `TTS_PROVIDER=fpt` và `TTS_API_KEY=<key FPT>`. |
+| `USE_TTS`, `TTS_PROVIDER`, `TTS_API_KEY` | Không | Giọng đọc. `USE_TTS=false` thì video **không có tiếng**. Giọng FPT.AI: `TTS_PROVIDER=fpt` và `TTS_API_KEY=<key FPT>`. Giọng Google Cloud: `TTS_PROVIDER=google` và `TTS_API_KEY=<key Google>`. Giọng Vbee: `TTS_PROVIDER=vbee`. Đường TTS miễn phí không khai báo đã bị gỡ bỏ theo RF-05. |
 | `USE_REDIS`, `USE_MINIO` | Không | Để `false`. PC nhà dùng hàng đợi trong máy và lưu video trên ổ đĩa. |
 | `RENDER_FRAME_CONCURRENCY` | Không | Để trống. Máy yếu, render bị treo thì đặt `1`. |
 

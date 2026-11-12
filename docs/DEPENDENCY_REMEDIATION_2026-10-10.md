@@ -1,6 +1,6 @@
 # Dependency remediation — 10 October 2026
 
-Applied npm audit fix within existing semver ranges and pinned the google-tts-api
+Applied npm audit fix within existing semver ranges and pinned the former free TTS
 Axios dependency to 0.33.0 instead of its vulnerable 0.21.x branch. Kept Remotion
 4.0.526 and did not apply the audit's suggested TTS/MinIO downgrades.
 
