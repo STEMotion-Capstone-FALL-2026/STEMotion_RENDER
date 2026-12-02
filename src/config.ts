@@ -85,6 +85,13 @@ export const config = {
     : null,
 
   /**
+   * How long one frame may take before Remotion gives up on it (its delayRender timeout).
+   * Remotion's default is 30 s; on a home laptop rendering on the CPU with several tabs while
+   * Whisper aligns captions, a heavy frame went past that and the whole job failed.
+   */
+  frameTimeoutMs: num(process.env.RENDER_FRAME_TIMEOUT_MS, 120_000),
+
+  /**
    * MinIO / S3 object storage. Disabled means finished clips stay on local
    * disk and are served from /videos.
    */
