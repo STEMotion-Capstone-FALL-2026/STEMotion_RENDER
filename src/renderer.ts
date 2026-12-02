@@ -108,6 +108,7 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
     serveUrl,
     id: composition,
     inputProps,
+    timeoutInMilliseconds: config.frameTimeoutMs,
   });
 
   fs.mkdirSync(config.outputDir, { recursive: true });
@@ -133,6 +134,7 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
     outputLocation,
     inputProps,
     concurrency: config.frameConcurrency,
+    timeoutInMilliseconds: config.frameTimeoutMs,
     onProgress: ({ progress }) => {
       const percent = Math.min(95, Math.round(10 + progress * 85));
       jobStatuses.set(jobId, {
