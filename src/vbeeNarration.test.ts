@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {synthesizeVbee, type VbeeOptions} from './vbeeNarration.js';
+import {audioHostAllowed, synthesizeVbee, type VbeeOptions} from './vbeeNarration.js';
 import {synthesizeSingleText, narrationCacheKey} from './tts.js';
 import {config} from './config.js';
 
@@ -34,7 +34,7 @@ test('Vbee uses v1 auth, polls request, measures audio and reuses content cache'
         : {requestId:'req-1',status:'COMPLETED',audioLink:'https://audio.vbee.example/one.mp3'});
     }
     assert.equal(init?.headers,undefined, 'provider credentials must not reach audio host');
-    assert.equal(init?.redirect,'error');
+    assert.equal(init?.redirect,'manual', 'redirects are followed by hand, each hop checked');
     return new Response(new Uint8Array([1,2,3]), {headers:{'Content-Type':'audio/mpeg'}});
   };
   assert.equal(await synthesizeVbee('Fixture narration',file,o),1.5);
@@ -129,4 +129,45 @@ test('preview cache identity changes when provider or Vbee voice settings change
     const changed=narrationCacheKey('same words'); config.vbee.speed=1.2;
     assert.notEqual(changed,narrationCacheKey('same words'));
   } finally {config.tts.provider=oldProvider;config.vbee.voice=oldVoice;config.vbee.speed=oldSpeed;}
+});
+
+test('Vbee short link redirects to a signed S3 URL: followed when allowed, without credentials',async()=>fixture(async(o,file)=>{
+  o.audioHosts=['vbee.vn','vbee*.s3.ap-southeast-1.amazonaws.com'];
+  const hops:string[]=[];
+  o.fetcher=async(url,init)=>{
+    if(init?.method==='POST')return json({requestId:'req-1'});
+    if(String(url).includes('/requests/'))return json({requestId:'req-1',status:'COMPLETED',audioLink:'https://vbee.vn/s/req-1/abc'});
+    hops.push(String(url));
+    assert.equal(init?.headers,undefined,'provider credentials must not follow the redirect');
+    assert.equal(init?.redirect,'manual');
+    return String(url).startsWith('https://vbee.vn/')
+      ? new Response('moved',{status:302,headers:{Location:'https://vbee-studio2-3.s3.ap-southeast-1.amazonaws.com/a.mp3?X-Amz-Signature=x'}})
+      : new Response(new Uint8Array([9,9]),{headers:{'Content-Type':'audio/mpeg'}});
+  };
+  assert.equal(await synthesizeVbee('redirected',file,o),1.5);
+  assert.deepEqual(hops.map(h=>new URL(h).hostname),['vbee.vn','vbee-studio2-3.s3.ap-southeast-1.amazonaws.com']);
+  assert.equal((await fs.readFile(file)).length,2);
+}));
+
+test('Vbee redirect to a host off the allow-list, or an endless redirect, is refused',async()=>fixture(async(o,file)=>{
+  o.audioHosts=['vbee.vn','vbee*.s3.ap-southeast-1.amazonaws.com'];
+  for(const location of ['https://evil.s3.ap-southeast-1.amazonaws.com/a.mp3','http://vbee-x.s3.ap-southeast-1.amazonaws.com/a.mp3','https://vbee.vn/s/again']){
+    o.fetcher=async(url,init)=>{
+      if(init?.method==='POST')return json({requestId:'req-1'});
+      if(String(url).includes('/requests/'))return json({requestId:'req-1',status:'COMPLETED',audioLink:'https://vbee.vn/s/req-1/abc'});
+      return new Response('moved',{status:302,headers:{Location:location}});
+    };
+    await assert.rejects(synthesizeVbee(`loop ${location}`,file,o),/no fallback/);
+  }
+}));
+
+test('audio host allow-list matches exact hosts and one-label wildcards only',()=>{
+  const allowed=['vbee.vn','vbee*.s3.ap-southeast-1.amazonaws.com'];
+  assert.equal(audioHostAllowed('vbee.vn',allowed),true);
+  assert.equal(audioHostAllowed('VBEE-STUDIO-TMP.s3.ap-southeast-1.amazonaws.com',allowed),true);
+  assert.equal(audioHostAllowed('vbee-studio2-3.s3.ap-southeast-1.amazonaws.com',allowed),true);
+  assert.equal(audioHostAllowed('evil.s3.ap-southeast-1.amazonaws.com',allowed),false);
+  assert.equal(audioHostAllowed('vbee.evil.s3.ap-southeast-1.amazonaws.com',allowed),false);
+  assert.equal(audioHostAllowed('s3.ap-southeast-1.amazonaws.com.evil.com',allowed),false);
+  assert.equal(audioHostAllowed('sub.vbee.vn',allowed),false);
 });

@@ -125,7 +125,8 @@ export const config = {
     webhookUrl: process.env.VBEE_WEBHOOK_URL ?? '',
     paidRequestsEnabled: process.env.VBEE_PAID_REQUESTS_ENABLED === 'true',
     cacheDir: process.env.VBEE_CACHE_DIR || path.join(repoRoot, 'STEMotion_RENDER', 'output', 'tts-cache'),
-    audioHosts: (process.env.VBEE_AUDIO_HOSTS ?? 'vbee.vn,api.vbee.vn,vbee.s3.ap-southeast-1.amazonaws.com')
+    // vbee.vn short links redirect to signed URLs in Vbee's S3 buckets (vbee-studio-tmp, vbee-studio2-3, ...).
+    audioHosts: (process.env.VBEE_AUDIO_HOSTS ?? 'vbee.vn,api.vbee.vn,vbee*.s3.ap-southeast-1.amazonaws.com')
       .split(',').map(host => host.trim()).filter(Boolean),
   },
 

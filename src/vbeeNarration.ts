@@ -12,6 +12,31 @@ export interface VbeeOptions {
 
 const pending = new Map<string, Promise<number>>();
 const endpoint = 'https://api.vbee.vn/v1/tts';
+const REDIRECTS = [301, 302, 303, 307, 308];
+
+/**
+ * Whether a host is on the audio allow-list. An entry may hold one or more '*', each standing for
+ * a run of letters, digits and dashes inside one DNS label, because Vbee spreads its audio over
+ * several S3 buckets (vbee-studio-tmp, vbee-studio2-3, ...): 'vbee*.s3.ap-southeast-1.amazonaws.com'.
+ */
+export function audioHostAllowed(host: string, allowed: string[]): boolean {
+  const h = host.toLowerCase();
+  return allowed.some((entry) => {
+    const e = entry.trim().toLowerCase();
+    if (!e.includes('*')) return e === h;
+    const pattern = e.split('*').map((part) => part.replace(/[.\-]/g, (c) => `\\${c}`)).join('[a-z0-9-]*');
+    return new RegExp(`^${pattern}$`).test(h);
+  });
+}
+
+function allowedAudioUrl(raw: unknown, base: URL | undefined, allowed: string[]): URL {
+  let url: URL;
+  try { url = new URL(String(raw ?? ''), base); } catch { throw new Error('Vbee returned no audio URL'); }
+  if (!raw || url.protocol !== 'https:' || url.username || url.password || !audioHostAllowed(url.hostname, allowed)) {
+    throw new Error(`Vbee audio host is not allowed: ${url.hostname || 'none'}`);
+  }
+  return url;
+}
 
 async function readBounded(response: Response, limit: number): Promise<Buffer> {
   if (!response.body) throw new Error('Vbee returned no body');
@@ -81,11 +106,16 @@ export async function synthesizeVbee(text: string, outPath: string, options: Vbe
       if (status.status === 'FAILED') throw new Error('Vbee synthesis failed');
       if (status.status === 'PROCESSING') continue;
       if (status.status !== 'COMPLETED') throw new Error('Vbee returned an unknown request status');
-      let audioUrl: URL;
-      try { audioUrl = new URL(status.audioLink); } catch { throw new Error('Vbee returned no audio URL'); }
-      if (audioUrl.protocol !== 'https:' || audioUrl.username || audioUrl.password
-          || !options.audioHosts.includes(audioUrl.hostname)) throw new Error('Vbee audio host is not allowed');
-      const audio = await fetcher(audioUrl, {redirect:'error', signal:AbortSignal.timeout(20000)});
+      let audioUrl = allowedAudioUrl(status.audioLink, undefined, options.audioHosts);
+      let audio = await fetcher(audioUrl, {redirect:'manual', signal:AbortSignal.timeout(20000)});
+      // The link is a vbee.vn short link that answers 302 with a signed S3 URL. Follow at most two
+      // hops, each checked against the allow-list again, and never send credentials along.
+      for (let hop = 0; REDIRECTS.includes(audio.status) && hop < 2; hop++) {
+        const next = allowedAudioUrl(audio.headers.get('location'), audioUrl, options.audioHosts);
+        await audio.body?.cancel();
+        audioUrl = next;
+        audio = await fetcher(audioUrl, {redirect:'manual', signal:AbortSignal.timeout(20000)});
+      }
       // Signed audio URLs expire independently of the completed request. Re-read the same
       // authenticated request once for a fresh URL; never submit another paid synthesis.
       if ([401, 403, 410].includes(audio.status) && audioLinkRefreshes < 1) {
@@ -108,7 +138,11 @@ export async function synthesizeVbee(text: string, outPath: string, options: Vbe
     }
     throw new Error('Vbee audio was not ready within bounded polling');
   };
-  const job = work().catch(() => { throw new Error('Vbee synthesis failed; check configuration, quota and provider status (no fallback)'); });
+  const job = work().catch((error: unknown) => {
+    // The cause names a step (HTTP status, request state, host), never a credential.
+    console.warn('[vbee] synthesis failed:', error instanceof Error ? error.message : String(error));
+    throw new Error('Vbee synthesis failed; check configuration, quota and provider status (no fallback)');
+  });
   pending.set(cached, job);
   try { await job; return await copyResult(); }
   finally { pending.delete(cached); }
