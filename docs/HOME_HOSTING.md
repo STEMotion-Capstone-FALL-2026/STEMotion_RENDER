@@ -397,8 +397,12 @@ cũ vẫn đúng.
 ## Bảo mật
 
 - Các route tốn tài nguyên hoặc lộ thông tin (`/render`, `/render/:jobId`, `/tts-preview`,
-  `/sync-durations`, `/render-status/:jobId`, `/videos/for-script/:scriptId`) đều cần header
-  `X-Api-Key`. Thiếu key trả 401; worker chưa cấu hình key thì trả 503.
+  `/sync-durations`, `/render-status/:jobId`, `/videos/for-script/:scriptId`,
+  `POST /videos/:filename/quarantine`) đều cần header `X-Api-Key`. Thiếu key trả 401; worker chưa
+  cấu hình key thì trả 503.
+- Khi một clip bị gỡ xuất bản, BE gọi `POST /videos/<file>.mp4/quarantine`: file được chuyển vào
+  `OUTPUT_DIR/quarantine/` (không xoá) và không còn phát qua `/videos/…`, kể cả trong mã nhúng LMS
+  đã dán ở nơi khác. Muốn khôi phục thì chuyển file về lại `OUTPUT_DIR` bằng tay.
 - Công khai, không cần key: `/health` (kiểm tra sống), `/videos/<file>.mp4`, `/audio/…` và
   `/images/…`. Đây là file mà trình duyệt và trình render phải mở trực tiếp, vì thẻ `<video>`
   không gửi được header.

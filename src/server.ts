@@ -153,6 +153,37 @@ app.get('/videos/:filename', (req, res) => {
   }
 });
 
+/**
+ * BR-NEW-E: a withdrawn clip's file is moved out of the served folder, so an LMS embed pasted
+ * elsewhere stops playing it. The file is kept (moved, not deleted) under quarantine/, which no
+ * route serves. Idempotent: a file already quarantined answers 200 again.
+ */
+const VIDEO_FILE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}\.mp4$/;
+app.post('/videos/:filename/quarantine', requireApiKey, (req, res) => {
+  const filename = req.params.filename;
+  if (!VIDEO_FILE.test(filename) || filename !== path.basename(filename)) {
+    return res.status(400).json({ error: 'Invalid video file name' });
+  }
+  const source = path.join(config.outputDir, filename);
+  const quarantineDir = path.join(config.outputDir, 'quarantine');
+  const target = path.join(quarantineDir, filename);
+  try {
+    if (fs.existsSync(source)) {
+      fs.mkdirSync(quarantineDir, { recursive: true });
+      fs.renameSync(source, target);
+      console.log(`[server] quarantined ${filename}`);
+      return res.json({ filename, status: 'QUARANTINED' });
+    }
+    if (fs.existsSync(target)) {
+      return res.json({ filename, status: 'ALREADY_QUARANTINED' });
+    }
+    return res.status(404).json({ error: 'Video not found', filename });
+  } catch (err: any) {
+    console.error(`[server] quarantine of ${filename} failed: ${err?.message}`);
+    return res.status(500).json({ error: 'Could not quarantine the video' });
+  }
+});
+
 /** Narration clips */
 app.use('/audio', express.static(path.join(config.outputDir, 'audio')));
 app.use('/images', express.static(path.join(config.outputDir, 'images')));
