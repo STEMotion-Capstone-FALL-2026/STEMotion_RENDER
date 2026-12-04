@@ -95,6 +95,40 @@ test('worker compute route auth and narration failure', {timeout: 65000}, async 
         await allowed.arrayBuffer();
       }
     });
+    await t.test('a withdrawn clip is quarantined: keyed, idempotent, no longer served', async () => {
+      const output = path.join(directory, 'output');
+      await fs.mkdir(output, {recursive: true});
+      await fs.writeFile(path.join(output, 'stem_withdrawn_clip.mp4'), 'clip fixture');
+      const served = await fetch(`${base}/videos/stem_withdrawn_clip.mp4`);
+      assert.equal(served.status, 200);
+      await served.arrayBuffer();
+      const quarantine = (name: string, key?: string) => fetch(`${base}/videos/${name}/quarantine`,
+        {method: 'POST', headers: key ? {'X-Api-Key': key} : {}});
+      for (const key of [undefined, 'wrong-key']) {
+        const refused = await quarantine('stem_withdrawn_clip.mp4', key);
+        assert.equal(refused.status, 401);
+        await refused.arrayBuffer();
+      }
+      const first = await quarantine('stem_withdrawn_clip.mp4', 'test-worker-key');
+      assert.equal(first.status, 200);
+      assert.equal((await first.json() as {status: string}).status, 'QUARANTINED');
+      const gone = await fetch(`${base}/videos/stem_withdrawn_clip.mp4`);
+      assert.equal(gone.status, 404, 'a quarantined clip is not served any more');
+      await gone.arrayBuffer();
+      assert.equal(await fs.readFile(path.join(output, 'quarantine', 'stem_withdrawn_clip.mp4'), 'utf8'), 'clip fixture',
+        'the file is kept, only moved');
+      const again = await quarantine('stem_withdrawn_clip.mp4', 'test-worker-key');
+      assert.equal(again.status, 200);
+      assert.equal((await again.json() as {status: string}).status, 'ALREADY_QUARANTINED');
+      const missing = await quarantine('never_rendered.mp4', 'test-worker-key');
+      assert.equal(missing.status, 404);
+      await missing.arrayBuffer();
+      for (const name of [encodeURIComponent('../outside.mp4'), '.hidden.mp4', 'clip.mov']) {
+        const invalid = await quarantine(name, 'test-worker-key');
+        assert.equal(invalid.status, 400, name);
+        await invalid.arrayBuffer();
+      }
+    });
     await t.test('sync refuses TTS failure instead of returning estimated durations as measured', async () => {
       const response = await fetch(`${base}/sync-durations`, {method:'POST',headers,
         body:JSON.stringify({script:{scenes:[{id:'no-audio',narration:'No provider credential fixture',durationInFrames:150}]}})});
