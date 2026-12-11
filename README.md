@@ -150,5 +150,11 @@ Callback lỗi **không** làm hỏng job đang render — chỉ ghi log, vì vi
   bundle đã cache, nhanh hơn nhiều. Restart service sẽ xoá cache.
 - **TTS chưa tích hợp.** Trường `ttsVoice` đã nhận nhưng chưa sinh giọng đọc —
   cần nối FPT.AI hoặc Google Cloud TTS, rồi ghép audio vào composition.
-- File MP4 hiện lưu ở đĩa local (`output/`). Lên production nên đẩy sang
-  MinIO/S3 như tài liệu capstone đề xuất.
+- **Lưu video:** `USE_MINIO=true` thì mỗi MP4 render xong được đưa lên bucket MinIO
+  (`MINIO_BUCKET`, mặc định `stemotion-clips`), là nơi lưu chính. Link trả về API vẫn là
+  `PUBLIC_BASE_URL/<file>.mp4` của worker: worker đọc file từ MinIO và phát lại (có Range),
+  nên link không hết hạn và MinIO không cần mở ra Internet. `MINIO_DELETE_LOCAL=true` xoá
+  bản trong `output/` sau khi MinIO giữ đủ dung lượng; upload lỗi thì giữ bản local và phát
+  từ đó. Clip bị thu hồi chuyển sang `quarantine/` (cả trong `output/` lẫn MinIO).
+  Clip render trước khi bật MinIO: `npm run backfill:videos` (chạy lại an toàn).
+  Không bật MinIO thì MP4 nằm ở `output/` như trước.
