@@ -2,6 +2,10 @@ node_modules/
 output/
 .env
 
+# Editor settings
+.vscode/
+.idea/
+
 # Local diagnostics and generated test artifacts
 .audit/
 .local-backups/
