@@ -92,8 +92,9 @@ export const config = {
   frameTimeoutMs: num(process.env.RENDER_FRAME_TIMEOUT_MS, 120_000),
 
   /**
-   * MinIO / S3 object storage. Disabled means finished clips stay on local
-   * disk and are served from /videos.
+   * MinIO / S3 object storage, the store of record for finished clips when enabled. Either way
+   * clips are served from this worker's /videos route, so MinIO need not be public.
+   * MINIO_DELETE_LOCAL=true removes the local render once MinIO holds it at the same size.
    */
   storage: {
     enabled: (process.env.USE_MINIO ?? 'false').toLowerCase() === 'true',
@@ -104,8 +105,6 @@ export const config = {
     secretKey: process.env.MINIO_SECRET_KEY ?? 'stemotion123',
     bucket: process.env.MINIO_BUCKET ?? 'stemotion-clips',
     region: process.env.MINIO_REGION ?? 'us-east-1',
-    /** Presigned links last a week by default. */
-    urlExpirySeconds: num(process.env.MINIO_URL_EXPIRY, 7 * 24 * 60 * 60),
     deleteLocalAfterUpload:
       (process.env.MINIO_DELETE_LOCAL ?? 'false').toLowerCase() === 'true',
   },

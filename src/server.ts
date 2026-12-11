@@ -12,6 +12,8 @@ import {measureAudio} from './fptNarration.js';
 import {narrationFrames} from './narrationTiming.js';
 import getMP3Duration from 'get-mp3-duration';
 import { alignCaptions, alignmentConfigured, type CaptionSync } from './captions.js';
+import { videoStore } from './storage.js';
+import { parseByteRange } from './byteRange.js';
 
 validateTtsProvider(config.tts.provider);
 
@@ -43,6 +45,7 @@ app.get('/health', (_req, res) => {
     status: 'UP',
     queue: queue?.driver ?? 'starting',
     remotionEntry: config.remotionEntry,
+    videoStorage: videoStore.mode,
   });
 });
 
@@ -57,82 +60,58 @@ app.get('/render-status/:jobId', requireApiKey, (req, res) => {
 });
 
 /** Tra cứu video đã render sẵn cho một script: GET /videos/for-script/:scriptId (lists files, so keyed) */
-app.get('/videos/for-script/:scriptId', requireApiKey, (req, res) => {
+app.get('/videos/for-script/:scriptId', requireApiKey, async (req, res) => {
   const scriptId = req.params.scriptId;
   if (!scriptId) return res.status(400).json({ error: 'Missing scriptId' });
 
   try {
-    if (!fs.existsSync(config.outputDir)) {
-      return res.json({ exists: false });
-    }
-    const files = fs.readdirSync(config.outputDir);
-    const prefix = `stem_${scriptId}`;
-    const matching = files
-      .filter((f) => f.startsWith(prefix) && f.endsWith('.mp4'))
-      .map((f) => {
-        const stat = fs.statSync(path.join(config.outputDir, f));
-        return {
-          filename: f,
-          url: `${config.publicBaseUrl}/${f}`,
-          size: stat.size,
-          createdAt: stat.mtimeMs,
-        };
-      })
-      .sort((a, b) => b.createdAt - a.createdAt);
-
+    const matching = await videoStore.list(`stem_${scriptId}`);
     if (matching.length > 0) {
       return res.json({ exists: true, video: matching[0], allVideos: matching });
     }
     return res.json({ exists: false });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || 'Error listing videos' });
+    console.error(`[server] listing clips of ${scriptId} failed: ${err?.message}`);
+    return res.status(500).json({ error: 'Error listing videos' });
   }
 });
 
-/** Finished clips are served from here with Range streaming & download support */
-app.get('/videos/:filename', (req, res) => {
+/** Finished clips, streamed from MinIO (or the local folder) with Range and download support. */
+app.get('/videos/:filename', async (req, res) => {
   const filename = path.basename(req.params.filename);
-  const filePath = path.resolve(config.outputDir, filename);
-
-  if (!fs.existsSync(filePath)) {
-    return res.status(404).json({ error: 'Video not found' });
-  }
-
-  const stat = fs.statSync(filePath);
-  const totalSize = stat.size;
-  const range = req.headers.range;
-
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', '*');
   res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length, Content-Disposition');
 
-  if (range) {
-    const parts = range.replace(/bytes=/, '').split('-');
-    const start = parseInt(parts[0], 10);
-    const end = parts[1] ? parseInt(parts[1], 10) : totalSize - 1;
-    const chunksize = (end - start) + 1;
+  let video;
+  try {
+    video = await videoStore.find(filename);
+  } catch (err: any) {
+    console.error(`[server] could not read ${filename} from storage: ${err?.message}`);
+    return res.status(503).json({ error: 'Video storage unavailable' });
+  }
+  if (!video) {
+    return res.status(404).json({ error: 'Video not found' });
+  }
 
+  const totalSize = video.size;
+  const range = parseByteRange(req.headers.range, totalSize);
+  if (range === 'unsatisfiable') {
+    res.writeHead(416, { 'Content-Range': `bytes */${totalSize}` });
+    return res.end();
+  }
+
+  if (range) {
     res.writeHead(206, {
-      'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+      'Content-Range': `bytes ${range.start}-${range.end}/${totalSize}`,
       'Accept-Ranges': 'bytes',
-      'Content-Length': chunksize,
+      'Content-Length': range.end - range.start + 1,
       'Content-Type': 'video/mp4',
     });
-
-    if (req.method === 'HEAD') {
-      return res.end();
-    }
-    const stream = fs.createReadStream(filePath, { start, end });
-    req.on('close', () => stream.destroy());
-    stream.on('error', () => {
-      if (!res.headersSent) res.status(500).end();
-    });
-    return stream.pipe(res);
   } else {
     const isDownload = req.query.download === '1';
     const customFileName = (req.query.filename as string) || filename;
-
     res.writeHead(200, {
       'Content-Length': totalSize,
       'Content-Type': 'video/mp4',
@@ -141,44 +120,43 @@ app.get('/videos/:filename', (req, res) => {
         ? `attachment; filename="${encodeURIComponent(customFileName)}"`
         : `inline; filename="${filename}"`,
     });
+  }
+  if (req.method === 'HEAD' || totalSize === 0) {
+    return res.end();
+  }
 
-    if (req.method === 'HEAD') {
-      return res.end();
-    }
-    const stream = fs.createReadStream(filePath);
+  try {
+    const stream = await video.open(range ? range.start : 0, range ? range.end : totalSize - 1);
     req.on('close', () => stream.destroy());
-    stream.on('error', () => {
-      if (!res.headersSent) res.status(500).end();
+    stream.on('error', (err) => {
+      console.error(`[server] streaming ${filename} failed: ${err?.message}`);
+      res.destroy();
     });
     return stream.pipe(res);
+  } catch (err: any) {
+    console.error(`[server] could not open ${filename}: ${err?.message}`);
+    return res.destroy();
   }
 });
 
 /**
- * BR-NEW-E: a withdrawn clip's file is moved out of the served folder, so an LMS embed pasted
- * elsewhere stops playing it. The file is kept (moved, not deleted) under quarantine/, which no
- * route serves. Idempotent: a file already quarantined answers 200 again.
+ * BR-NEW-E: a withdrawn clip is moved out of what is served, so an LMS embed pasted elsewhere
+ * stops playing it. It is kept (moved, not deleted) under quarantine/, in the output folder and in
+ * MinIO, which no route serves. Idempotent: a file already quarantined answers 200 again.
  */
 const VIDEO_FILE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}\.mp4$/;
-app.post('/videos/:filename/quarantine', requireApiKey, (req, res) => {
+app.post('/videos/:filename/quarantine', requireApiKey, async (req, res) => {
   const filename = req.params.filename;
   if (!VIDEO_FILE.test(filename) || filename !== path.basename(filename)) {
     return res.status(400).json({ error: 'Invalid video file name' });
   }
-  const source = path.join(config.outputDir, filename);
-  const quarantineDir = path.join(config.outputDir, 'quarantine');
-  const target = path.join(quarantineDir, filename);
   try {
-    if (fs.existsSync(source)) {
-      fs.mkdirSync(quarantineDir, { recursive: true });
-      fs.renameSync(source, target);
-      console.log(`[server] quarantined ${filename}`);
-      return res.json({ filename, status: 'QUARANTINED' });
+    const result = await videoStore.quarantine(filename);
+    if (result === 'NOT_FOUND') {
+      return res.status(404).json({ error: 'Video not found', filename });
     }
-    if (fs.existsSync(target)) {
-      return res.json({ filename, status: 'ALREADY_QUARANTINED' });
-    }
-    return res.status(404).json({ error: 'Video not found', filename });
+    if (result === 'QUARANTINED') console.log(`[server] quarantined ${filename}`);
+    return res.json({ filename, status: result });
   } catch (err: any) {
     console.error(`[server] quarantine of ${filename} failed: ${err?.message}`);
     return res.status(500).json({ error: 'Could not quarantine the video' });
