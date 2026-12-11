@@ -1,4 +1,4 @@
-import {applyNarrationTiming} from './narrationTiming.js';
+import {fitSceneToNarration} from './narrationTiming.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { renderMedia, selectComposition } from '@remotion/renderer';
@@ -57,16 +57,14 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
     });
   }
 
-  // Hand each scene its narration audio URL and sync scene duration
+  // Hand each scene its narration audio; keep the composition's length unless the voice needs more
   if (narration?.segments.length) {
     const bySceneId = new Map(narration.segments.map((seg) => [seg.sceneId, seg]));
     for (const scene of scenes) {
       const seg = bySceneId.get(scene.id);
       if (seg) {
         scene.narrationAudioUrl = seg.dataUrl || `${config.audioBaseUrl}/${jobId}/${scene.id}.mp3`;
-        const targetSec = Math.max(2.5, seg.durationSec + 0.6);
-        scene.durationInFrames = Math.ceil(targetSec * (fps || 30));
-          if (scene.visualPlan) scene.visualPlan.duration_sec = scene.durationInFrames / (fps || 30);
+        fitSceneToNarration(scene, seg.durationSec, fps || 30);
       }
     }
     if (inputProps?.script) {

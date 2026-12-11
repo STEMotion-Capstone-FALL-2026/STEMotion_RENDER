@@ -9,6 +9,7 @@ import { createQueue, type RenderQueue } from './queue.js';
 import type { RenderRequest } from './types.js';
 import { synthesizeSingleText, narrationCacheKey } from './tts.js';
 import {measureAudio} from './fptNarration.js';
+import {narrationFrames} from './narrationTiming.js';
 import getMP3Duration from 'get-mp3-duration';
 import { alignCaptions, alignmentConfigured, type CaptionSync } from './captions.js';
 
@@ -282,8 +283,7 @@ app.post('/sync-durations', requireApiKey, async (req, res) => {
           }
           if (fs.existsSync(cachedFilePath)) {
             const speechSec = await measureAudio(cachedFilePath);
-            const targetSec = Math.max(2.5, speechSec + 0.6);
-            sc.durationInFrames = Math.round(targetSec * fps);
+            sc.durationInFrames = narrationFrames(speechSec, fps);
             segments.push({ sceneId: sc.id, audioPath: cachedFilePath, durationSec: speechSec });
           } else {
             throw new Error('TTS did not produce an audio file');

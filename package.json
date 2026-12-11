@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Remotion render service for STEMotion: queues render jobs and produces 1080p MP4 clips",
   "scripts": {
-    "test": "node --import tsx --test src/jobStore.test.ts src/security.test.ts src/fptNarration.test.ts src/ttsVoice.test.ts src/googleCloudNarration.test.ts src/ttsDispatch.test.ts src/vbeeNarration.test.ts src/server.test.ts src/captions.test.ts",
+    "test": "node --import tsx --test src/jobStore.test.ts src/security.test.ts src/fptNarration.test.ts src/ttsVoice.test.ts src/googleCloudNarration.test.ts src/ttsDispatch.test.ts src/vbeeNarration.test.ts src/server.test.ts src/captions.test.ts src/narrationTiming.test.ts",
     "dev": "tsx watch src/server.ts",
     "render": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
