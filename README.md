@@ -61,7 +61,7 @@ docker run -d -p 4000:4000 --shm-size=1g stemotion-render
 - Sửa template trong FE thì phải build lại image, vì composition nằm sẵn trong image.
 - `--shm-size=1g` là bắt buộc: Chromium cần nhiều bộ nhớ chia sẻ hơn mức 64 MB mặc định.
 - Tiến trình chạy từ thư mục FE để Tailwind tìm thấy `tailwind.config.ts`.
-- `remotion` của dịch vụ được ghim cùng phiên bản với FE (4.0.526); nâng FE thì nâng cả ở đây.
+- `remotion` của dịch vụ được ghim cùng phiên bản với FE (4.0.549); nâng FE thì nâng cả ở đây.
 
 ## Cấu hình (.env)
 
