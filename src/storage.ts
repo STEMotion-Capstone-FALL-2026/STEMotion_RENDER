@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { Client } from 'minio';
 import { config } from './config.js';
+import { createAttachmentStore } from './attachments.js';
 
 /**
  * Where finished MP4s live.
@@ -27,13 +28,15 @@ export interface StoredObject {
 
 /** The few object-storage operations the worker needs. */
 export interface ObjectStore {
-  put(name: string, localPath: string): Promise<void>;
+  put(name: string, localPath: string, contentType?: string): Promise<void>;
   /** null when the object does not exist. */
   stat(name: string): Promise<StoredObject | null>;
   /** Bytes start..end, both inclusive. */
   read(name: string, start: number, end: number): Promise<Readable>;
   list(prefix: string): Promise<Array<StoredObject & { name: string }>>;
   move(from: string, to: string): Promise<void>;
+  /** Removing an object that does not exist is not an error. */
+  remove(name: string): Promise<void>;
 }
 
 export interface MinioSettings {
@@ -73,9 +76,9 @@ export const minioStore = (s: MinioSettings): ObjectStore => {
   };
 
   return {
-    async put(name, localPath) {
+    async put(name, localPath, contentType = 'video/mp4') {
       await ensureBucket();
-      await c.fPutObject(s.bucket, name, localPath, { 'Content-Type': 'video/mp4' });
+      await c.fPutObject(s.bucket, name, localPath, { 'Content-Type': contentType });
     },
     async stat(name) {
       try {
@@ -100,6 +103,9 @@ export const minioStore = (s: MinioSettings): ObjectStore => {
     async move(from, to) {
       await c.copyObject(s.bucket, to, `/${s.bucket}/${from}`);
       await c.removeObject(s.bucket, from);
+    },
+    async remove(name) {
+      await c.removeObject(s.bucket, name);
     },
   };
 };
@@ -278,10 +284,14 @@ export const createVideoStore = (o: VideoStoreOptions) => {
 
 export type VideoStore = ReturnType<typeof createVideoStore>;
 
+const objectStore = config.storage.enabled ? minioStore(config.storage) : null;
+
+export const attachmentStore = createAttachmentStore({ outputDir: config.outputDir, store: objectStore });
+
 export const videoStore: VideoStore = createVideoStore({
   outputDir: config.outputDir,
   publicBaseUrl: config.publicBaseUrl,
-  store: config.storage.enabled ? minioStore(config.storage) : null,
+  store: objectStore,
   deleteLocalAfterUpload: config.storage.deleteLocalAfterUpload,
 });
 

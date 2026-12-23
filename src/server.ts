@@ -12,7 +12,8 @@ import {measureAudio} from './fptNarration.js';
 import {narrationFrames} from './narrationTiming.js';
 import getMP3Duration from 'get-mp3-duration';
 import { alignCaptions, alignmentConfigured, type CaptionSync } from './captions.js';
-import { videoStore } from './storage.js';
+import { attachmentStore, videoStore } from './storage.js';
+import { attachmentType, isAttachmentKey, MAX_ATTACHMENT_BYTES } from './attachments.js';
 import { parseByteRange } from './byteRange.js';
 
 validateTtsProvider(config.tts.provider);
@@ -117,7 +118,7 @@ app.get('/videos/:filename', async (req, res) => {
       'Content-Type': 'video/mp4',
       'Accept-Ranges': 'bytes',
       'Content-Disposition': isDownload
-        ? `attachment; filename="${encodeURIComponent(customFileName)}"`
+        ? `attachment; filename="video.mp4"; filename*=UTF-8''${encodeURIComponent(customFileName)}`
         : `inline; filename="${filename}"`,
     });
   }
@@ -160,6 +161,46 @@ app.post('/videos/:filename/quarantine', requireApiKey, async (req, res) => {
   } catch (err: any) {
     console.error(`[server] quarantine of ${filename} failed: ${err?.message}`);
     return res.status(500).json({ error: 'Could not quarantine the video' });
+  }
+});
+
+/** Files attached to review comments. Only the API calls these, with the worker key. */
+const attachmentKey: express.RequestHandler = (req, res, next) =>
+  isAttachmentKey(req.params.key) ? next() : res.status(400).json({ error: 'Invalid attachment key' });
+
+app.put('/attachments/:key', requireApiKey, attachmentKey, express.raw({ type: () => true, limit: MAX_ATTACHMENT_BYTES }),
+  async (req, res) => {
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) return res.status(400).json({ error: 'Empty file' });
+    try {
+      await attachmentStore.save(req.params.key, req.body);
+      return res.status(201).json({ key: req.params.key, size: req.body.length });
+    } catch (err: any) {
+      console.error(`[server] storing attachment ${req.params.key} failed: ${err?.message}`);
+      return res.status(500).json({ error: 'Could not store the file' });
+    }
+  });
+
+app.get('/attachments/:key', requireApiKey, attachmentKey, async (req, res) => {
+  try {
+    const file = await attachmentStore.open(req.params.key);
+    if (!file) return res.status(404).json({ error: 'Attachment not found' });
+    res.writeHead(200, { 'Content-Length': file.size, 'Content-Type': attachmentType(req.params.key) });
+    req.on('close', () => file.stream.destroy());
+    file.stream.on('error', () => res.destroy());
+    return file.stream.pipe(res);
+  } catch (err: any) {
+    console.error(`[server] reading attachment ${req.params.key} failed: ${err?.message}`);
+    return res.status(503).json({ error: 'File storage unavailable' });
+  }
+});
+
+app.delete('/attachments/:key', requireApiKey, attachmentKey, async (req, res) => {
+  try {
+    await attachmentStore.remove(req.params.key);
+    return res.status(204).end();
+  } catch (err: any) {
+    console.error(`[server] removing attachment ${req.params.key} failed: ${err?.message}`);
+    return res.status(503).json({ error: 'File storage unavailable' });
   }
 });
 

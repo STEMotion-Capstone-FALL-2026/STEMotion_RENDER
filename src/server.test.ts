@@ -129,6 +129,36 @@ test('worker compute route auth and narration failure', {timeout: 65000}, async 
         await invalid.arrayBuffer();
       }
     });
+    await t.test('comment attachments: keyed both ways, never public, removable', async () => {
+      const key = '0f8fad5b-d9cb-469f-a165-70867728950e.pdf';
+      const call = (method: string, name: string, apiKey?: string, body?: string) => fetch(`${base}/attachments/${name}`,
+        {method, headers: {'Content-Type': 'application/octet-stream', ...(apiKey ? {'X-Api-Key': apiKey} : {})}, body});
+      for (const method of ['PUT', 'GET', 'DELETE']) for (const wrong of [undefined, 'wrong-key']) {
+        const refused = await call(method, key, wrong, method === 'PUT' ? 'x' : undefined);
+        assert.equal(refused.status, 401, `${method} ${wrong}`);
+        await refused.arrayBuffer();
+      }
+      const stored = await call('PUT', key, 'test-worker-key', 'nội dung tệp');
+      assert.equal(stored.status, 201);
+      await stored.arrayBuffer();
+      const read = await call('GET', key, 'test-worker-key');
+      assert.equal(read.headers.get('content-type'), 'application/pdf');
+      assert.equal(await read.text(), 'nội dung tệp');
+      for (const url of [`/videos/${key}`, `/videos/${encodeURIComponent('attachments/' + key)}`, `/audio/../attachments/${key}`]) {
+        const open = await fetch(base + url);
+        assert.notEqual(open.status, 200, url);
+        await open.arrayBuffer();
+      }
+      for (const [name, body, expected] of [['run.exe', 'x', 400], [key, '', 400], [key, 'x'.repeat(10 * 1024 * 1024 + 1), 413]] as const) {
+        const refused = await call('PUT', name, 'test-worker-key', body);
+        assert.equal(refused.status, expected);
+        await refused.arrayBuffer();
+      }
+      assert.equal((await call('DELETE', key, 'test-worker-key')).status, 204);
+      const gone = await call('GET', key, 'test-worker-key');
+      assert.equal(gone.status, 404);
+      await gone.arrayBuffer();
+    });
     await t.test('sync refuses TTS failure instead of returning estimated durations as measured', async () => {
       const response = await fetch(`${base}/sync-durations`, {method:'POST',headers,
         body:JSON.stringify({script:{scenes:[{id:'no-audio',narration:'No provider credential fixture',durationInFrames:150}]}})});

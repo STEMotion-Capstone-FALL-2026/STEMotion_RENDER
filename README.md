@@ -158,3 +158,7 @@ Callback lỗi **không** làm hỏng job đang render — chỉ ghi log, vì vi
   từ đó. Clip bị thu hồi chuyển sang `quarantine/` (cả trong `output/` lẫn MinIO).
   Clip render trước khi bật MinIO: `npm run backfill:videos` (chạy lại an toàn).
   Không bật MinIO thì MP4 nằm ở `output/` như trước.
+- **Tệp đính kèm của nhận xét** (`.docx`, `.pdf`, ảnh, tối đa 10 MB): API gửi tới worker qua
+  `PUT /attachments/<mã>.<đuôi>` kèm khoá nội bộ; worker giữ ở `attachments/` trong MinIO, hoặc
+  `output/attachments/` khi không bật MinIO. Worker tắt thì nhận xét chữ vẫn gửi được, chỉ phần
+  tệp báo chưa gửi được. Sao lưu `output/` thì nhớ cả thư mục này.

@@ -29,4 +29,6 @@ export interface RenderCallback {
   errorMessage?: string;
   /** Caption/audio sync summary, sent with COMPLETED for pre-publish QA. */
   captionSync?: import('./captions.js').CaptionSync;
+  /** The finished MP4, sent with COMPLETED. */
+  file?: import('./clipFile.js').ClipFile;
 }
