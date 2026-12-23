@@ -33,6 +33,9 @@ const memoryStore = (opts: { failPut?: boolean; truncate?: boolean } = {}) => {
       objects.set(to, objects.get(from)!);
       objects.delete(from);
     },
+    async remove(name) {
+      objects.delete(name);
+    },
   };
   return { store, objects };
 };

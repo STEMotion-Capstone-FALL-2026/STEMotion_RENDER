@@ -4,6 +4,7 @@ import path from 'node:path';
 import { renderMedia, selectComposition } from '@remotion/renderer';
 import { getBundle } from './bundler.js';
 import { createProgressReporter, postCallback } from './callback.js';
+import { describeClip } from './clipFile.js';
 import { config } from './config.js';
 import { storeVideo } from './storage.js';
 import { synthesizeNarration } from './tts.js';
@@ -158,6 +159,8 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
     stage: 'Đang tải video lên kho lưu trữ...',
   });
 
+  // Read before storing: the local copy may be removed once MinIO holds the clip.
+  const file = await describeClip(outputLocation);
   const stored = await storeVideo(outputLocation, fileName);
 
   jobStatuses.set(jobId, {
@@ -176,6 +179,7 @@ export const runRender = async (request: RenderRequest): Promise<string> => {
     stage: 'Hoàn tất',
     videoUrl: stored.url,
     captionSync,
+    file,
   });
 
   console.log(`[render] job ${jobId} finished -> ${stored.storage}: ${stored.url}`);
