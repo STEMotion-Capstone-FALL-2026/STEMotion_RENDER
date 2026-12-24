@@ -9,7 +9,7 @@ service này tách riêng, đúng như đề xuất trong tài liệu capstone.
 ## Vị trí trong hệ thống
 
 ```
-React FE :3000  ──→  Spring Boot :8080  ──→  Gemini API (Google AI Studio)
+React FE :3000  ──→  Spring Boot :8080  ──→  AI service :8000  →  OpenAI
   Remotion Player          │
   (xem trước)              └──→  Render Service :4000  →  Queue → Worker
                                    @remotion/renderer      (Chromium headless)
@@ -148,8 +148,9 @@ Callback lỗi **không** làm hỏng job đang render — chỉ ghi log, vì vi
 
 - **Lần render đầu chậm** (~60-90s) vì webpack phải bundle. Các lần sau dùng lại
   bundle đã cache, nhanh hơn nhiều. Restart service sẽ xoá cache.
-- **TTS chưa tích hợp.** Trường `ttsVoice` đã nhận nhưng chưa sinh giọng đọc —
-  cần nối FPT.AI hoặc Google Cloud TTS, rồi ghép audio vào composition.
+- **Giọng đọc:** `USE_TTS=true` thì worker sinh giọng cho từng cảnh bằng nhà cung cấp ở `TTS_PROVIDER`
+  (`fpt`, `google` hoặc `vbee`) rồi ghép vào composition; `ttsVoice` của từng job chọn giọng.
+  `USE_TTS=false` thì video xuất ra không có tiếng.
 - **Lưu video:** `USE_MINIO=true` thì mỗi MP4 render xong được đưa lên bucket MinIO
   (`MINIO_BUCKET`, mặc định `stemotion-clips`), là nơi lưu chính. Link trả về API vẫn là
   `PUBLIC_BASE_URL/<file>.mp4` của worker: worker đọc file từ MinIO và phát lại (có Range),
