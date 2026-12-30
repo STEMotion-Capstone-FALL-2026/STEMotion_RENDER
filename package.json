@@ -13,9 +13,9 @@
     "backfill:videos": "tsx src/backfillVideos.ts"
   },
   "dependencies": {
-    "@remotion/bundler": "4.0.549",
-    "@remotion/renderer": "4.0.549",
-    "@remotion/tailwind": "4.0.549",
+    "@remotion/bundler": "4.0.552",
+    "@remotion/renderer": "4.0.552",
+    "@remotion/tailwind": "4.0.552",
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",
     "bullmq": "^5.21.2",
@@ -28,7 +28,7 @@
     "msedge-tts": "^2.0.8",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "remotion": "4.0.549"
+    "remotion": "4.0.552"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
@@ -36,5 +36,10 @@
     "@types/node": "^20.17.0",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3"
+  },
+  "overrides": {
+    "bullmq": {
+      "semver": "7.8.6"
+    }
   }
 }
